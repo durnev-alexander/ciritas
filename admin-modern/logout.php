@@ -1,1 +1,10 @@
-<?php require __DIR__.'/bootstrap.php'; $_SESSION=[]; if(ini_get('session.use_cookies')){$p=session_get_cookie_params();setcookie(session_name(),'',time()-42000,$p['path'],$p['domain'],$p['secure'],$p['httponly']);} session_destroy(); header('Location: login.php'); exit;
+<?php
+require __DIR__ . '/bootstrap.php';
+
+$_SESSION = [];
+$cookie = session_get_cookie_params();
+unset($cookie['lifetime']);
+$cookie['expires'] = time() - 3600;
+setcookie(session_name(), '', $cookie);
+session_destroy();
+redirect('login.php');

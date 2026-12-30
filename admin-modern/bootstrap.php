@@ -1,8 +1,23 @@
 <?php
 require __DIR__ . '/../app/bootstrap.php';
-ini_set('session.use_strict_mode', '1');
-ini_set('session.cookie_httponly', '1');
-session_start();
+
+// The admin site uses HTTPS even when TLS terminates at the hosting proxy.
+// Only the isolated HTTP lab opts out in its server-side configuration.
+if (!session_start([
+    'name' => 'CIRITASADMIN',
+    'use_strict_mode' => true,
+    'use_cookies' => true,
+    'use_only_cookies' => true,
+    'cookie_lifetime' => 0,
+    'cookie_path' => '/admin-modern/',
+    'cookie_domain' => '',
+    'cookie_secure' => cfg('admin.cookie_secure', true) !== false,
+    'cookie_httponly' => true,
+    'cookie_samesite' => strtolower((string)ini_get('session.cookie_samesite')) === 'strict' ? 'Strict' : 'Lax',
+])) {
+    http_response_code(500);
+    exit('Не удалось начать сессию. Повторите вход.');
+}
 
 function cfg2(string $path, mixed $default = null): mixed { return cfg($path, $default); }
 function aesc(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
