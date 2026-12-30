@@ -10,7 +10,8 @@ $error='';$successId=0;$successNumber=0;$items=[];$cart=null;$total=0.0;$extraPr
 try{$cart=cart_current();$items=cart_items();$extraProducts=cart_extra_products();}catch(Throwable){$error='Не удалось загрузить корзину.';}
 if(!$items && !$error){header('Location: cart.php');exit;}
 
-if($_SERVER['REQUEST_METHOD']==='POST' && $error===''){
+$review=$cart && ($_SESSION['_order_review']??null)===(int)$cart['ID'];
+if($_SERVER['REQUEST_METHOD']==='POST' && $error==='' && !$review){
  if(!hash_equals((string)$_SESSION['_order_csrf'],(string)($_POST['_csrf']??'')))$error='Сессия формы устарела. Обновите страницу.';
  else{
   $zType=(int)($_POST['ztype']??0);$delivery=(int)($_POST['delivery']??0);$extraProduct=(int)($_POST['extra_product']??0);
@@ -22,17 +23,30 @@ if($_SERVER['REQUEST_METHOD']==='POST' && $error===''){
   elseif($email!==''&&!filter_var($email,FILTER_VALIDATE_EMAIL))$error='Укажите корректный E-mail.';
   else{
    try{
-    cart_set_checkout_options($zType,$delivery,$extraProduct);
-    $cart=cart_current();if(!$cart)throw new RuntimeException('Cart not found');
-    $total=cart_checkout_total($cart);
-    $successNumber=order_next_number();
-    $values=['OrderNumber'=>$successNumber,'OrderDate'=>time(),'ProductID'=>0,'PriceID'=>0,'Amount'=>0,'TotalSum'=>$total,'Organization'=>$organization,'LegalAddress'=>trim((string)($_POST['legaladdr']??'')),'PostAddress'=>$postaddr,'INN'=>trim((string)($_POST['inn']??'')),'KPP'=>trim((string)($_POST['kpp']??'')),'OKPO'=>trim((string)($_POST['okpo']??'')),'OKONH'=>trim((string)($_POST['okonh']??'')),'BIK'=>trim((string)($_POST['bik']??'')),'Bank'=>trim((string)($_POST['bank']??'')),'RAccount'=>trim((string)($_POST['raccount']??'')),'KAccount'=>trim((string)($_POST['kaccount']??'')),'Fax'=>trim((string)($_POST['fax']??'')),'Phone'=>$phone,'Email'=>$email,'LastName'=>$lastname,'FirstName'=>$firstname,'MiddleName'=>$middlename,'WhereFrom'=>trim((string)($_POST['wherefrom']??'')),'Comments'=>trim((string)($_POST['comments']??''))];
+    $values=['OrderDate'=>time(),'ProductID'=>0,'PriceID'=>0,'Amount'=>0,'Organization'=>$organization,'LegalAddress'=>trim((string)($_POST['legaladdr']??'')),'PostAddress'=>$postaddr,'INN'=>trim((string)($_POST['inn']??'')),'KPP'=>trim((string)($_POST['kpp']??'')),'OKPO'=>trim((string)($_POST['okpo']??'')),'OKONH'=>trim((string)($_POST['okonh']??'')),'BIK'=>trim((string)($_POST['bik']??'')),'Bank'=>trim((string)($_POST['bank']??'')),'RAccount'=>trim((string)($_POST['raccount']??'')),'KAccount'=>trim((string)($_POST['kaccount']??'')),'Fax'=>trim((string)($_POST['fax']??'')),'Phone'=>$phone,'Email'=>$email,'LastName'=>$lastname,'FirstName'=>$firstname,'MiddleName'=>$middlename,'WhereFrom'=>trim((string)($_POST['wherefrom']??'')),'Comments'=>trim((string)($_POST['comments']??''))];
     foreach(['Organization','LegalAddress','PostAddress','INN','KPP','OKPO','OKONH','BIK','Bank','RAccount','KAccount','Fax','Phone','Email','LastName','FirstName','MiddleName','WhereFrom','Comments'] as $f)$values[$f]=order_db_text((string)$values[$f]);
-    db()->beginTransaction();$successId=order_insert($values);if($successNumber<1)$successNumber=$successId;
-    db()->prepare('UPDATE cart SET IsOrdered=?, TotalSum=? WHERE ID=? AND Code=?')->execute([$successId,$total,(int)$cart['ID'],(string)$cart['Code']]);db()->commit();
-    order_send_notification(['number'=>$successNumber,'total'=>$total,'organization'=>$organization,'contact'=>trim($lastname.' '.$firstname.' '.$middlename),'phone'=>$phone,'email'=>$email]);
-    cart_clear_cookies();$_SESSION['_order_csrf']=bin2hex(random_bytes(24));
-   }catch(Throwable $e){if(db()->inTransaction())db()->rollBack();$error='Не удалось сохранить заказ. Проверьте подключение к базе.';}
+    [$successId,$successNumber,$total]=cart_with_write_lock(
+        (int)$cart['ID'],
+        static fn(array $current) => order_save($current,$values,$zType,$delivery,$extraProduct)
+    );
+   }catch(OrderNeedsReview){
+    $_SESSION['_order_review']=(int)$cart['ID'];
+    $review=true;
+   }catch(OrderAmountTooLarge){
+    $error='Сумма превышает лимит онлайн-заказа. Для оформления обратитесь в поддержку.';
+   }catch(Throwable){
+    $error='Не удалось сохранить заказ. Проверьте корзину и попробуйте снова.';
+   }
+   if($successId){
+    cart_clear_cookies();
+    unset($_SESSION['_order_csrf']);
+    try{
+     $sent=order_send_notification(['number'=>$successNumber,'total'=>$total,'organization'=>$organization,'contact'=>trim($lastname.' '.$firstname.' '.$middlename),'phone'=>$phone,'email'=>$email]);
+    }catch(Throwable){
+     $sent=false;
+    }
+    if(!$sent && cfg('mail.enabled',false))error_log('CIRITAS order notification failed order='.$successId);
+   }
   }
  }
 }
@@ -41,7 +55,9 @@ $zTypeValue=(int)($_POST['ztype']??($cart['zType']??0));$deliveryValue=(int)($_P
 render_header('Оформление заказа');
 ?>
 <section class="section"><div class="container"><h1>Оформление заказа</h1><p class="lead">Все позиции корзины будут оформлены одним заказом.</p>
-<?php if($successId): ?><div class="content-card success-box"><h2>Заказ принят</h2><p>Номер заказа: <b>№ <?=htmlspecialchars((string)$successNumber)?></b>.</p><a class="btn btn-primary" href="products.php">Вернуться к продуктам</a></div><?php else: ?>
+<?php if($review): ?>
+<div class="form-message error-box">Не удалось подтвердить оформление заказа. Не отправляйте его повторно. <a href="support.php">Свяжитесь с поддержкой</a> для проверки.</div>
+<?php elseif($successId): ?><div class="content-card success-box"><h2>Заказ принят</h2><p>Номер заказа: <b>№ <?=htmlspecialchars((string)$successNumber)?></b>.</p><a class="btn btn-primary" href="products.php">Вернуться к продуктам</a></div><?php else: ?>
 <?php if($error): ?><div class="form-message error-box"><?=htmlspecialchars($error)?></div><?php endif; ?>
 <?php
 $baseTotal=cart_items_total($items);

@@ -60,3 +60,71 @@ function order_insert(array $values): int {
     db()->prepare($sql)->execute(array_values($data));
     return (int)db()->lastInsertId();
 }
+
+final class OrderNeedsReview extends RuntimeException {}
+final class OrderAmountTooLarge extends RuntimeException {}
+
+// Check both legacy amounts before either non-transactional write.
+function order_check_total(PDO $pdo, float $total): void {
+    $orderType = order_columns()['TotalSum']['Type'] ?? null;
+    $cartType = $pdo->query("SHOW COLUMNS FROM cart LIKE 'TotalSum'")->fetchColumn(1);
+    if (!$orderType || !$cartType) throw new RuntimeException('Нет поля суммы заказа.');
+    foreach ([$orderType, $cartType] as $type) {
+        if (preg_match('/^decimal\((\d+),(\d+)\)/i', $type, $digits)
+            && abs($total) >= 10 ** ((int)$digits[1] - (int)$digits[2])) {
+            throw new OrderAmountTooLarge();
+        }
+    }
+}
+
+// Called under the same cart lock as shop edits. Never retry an INSERT on failure.
+function order_save(array $cart, array $values, int $type, int $delivery, int $extraId): array {
+    $pdo = db();
+    $cartId = (int)$cart['ID'];
+    $items = cart_items($cartId);
+    if (!$items) throw new RuntimeException('Корзина пуста.');
+    $extra = cart_extra_product($extraId);
+    $delivery = $delivery === 1 ? 1 : 0;
+    $total = cart_total_with_options($items, $delivery, $extra);
+    order_check_total($pdo, $total);
+    $id = null;
+    $number = 0;
+    $pdo->beginTransaction();
+    try {
+        $number = order_next_number();
+        $id = order_insert(['OrderNumber'=>$number, 'TotalSum'=>$total] + $values);
+        if ($id < 1) throw new RuntimeException('Нет идентификатора заказа.');
+        $link = $pdo->prepare('UPDATE cart SET IsOrdered=?, TotalSum=?, zType=?, Delivery=?, ExtraProduct=?
+            WHERE ID=? AND Code=? AND (IsOrdered IS NULL OR IsOrdered=0)');
+        $link->execute([$id, $total, $type === 1 ? 1 : 0, $delivery, (int)($extra['ID'] ?? 0), $cartId, $cart['Code']]);
+        if ($link->rowCount() !== 1) throw new RuntimeException('Не удалось связать заказ с корзиной.');
+
+        // A non-strict server can silently clip a legacy DECIMAL amount.
+        $check = $pdo->prepare('SELECT c.TotalSum AS CartTotal, o.TotalSum AS OrderTotal
+            FROM cart c JOIN csOrders o ON o.ID=c.IsOrdered WHERE c.ID=? AND o.ID=?');
+        $check->execute([$cartId, $id]);
+        $row = $check->fetch();
+        if (!$row || (float)$row['CartTotal'] !== $total || (float)$row['OrderTotal'] !== $total) {
+            throw new RuntimeException('Не удалось подтвердить сумму заказа.');
+        }
+        if (!$pdo->commit()) throw new RuntimeException('Не удалось подтвердить запись заказа.');
+        return [$id, $number ?: $id, $total];
+    } catch (Throwable $error) {
+        // MyISAM can retain either write after rollback. Keep evidence for reconciliation.
+        try {
+            if ($pdo->inTransaction() && !$pdo->rollBack()) throw new RuntimeException();
+            $check = $pdo->prepare('SELECT IsOrdered, EXISTS(SELECT 1 FROM csOrders WHERE ID=?) AS HasOrder
+                FROM cart WHERE ID=? AND Code=?');
+            $check->execute([$id, $cartId, $cart['Code']]);
+            $row = $check->fetch();
+            $review = !$row || $id === 0 || $row['HasOrder'] || (int)$row['IsOrdered'] !== 0;
+        } catch (Throwable) {
+            $review = true;
+        }
+        if ($review) {
+            error_log(sprintf('CIRITAS order review cart=%d order=%d number=%d', $cartId, $id, $number));
+            throw new OrderNeedsReview();
+        }
+        throw $error;
+    }
+}

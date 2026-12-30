@@ -104,16 +104,18 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!hash_equals((string)$_SESSION['_cart_csrf'],(string)($_POST['_csrf']??''))){$error='Сессия корзины устарела. Обновите страницу.';}
     else{
         try{
-            $action=isset($_POST['remove'])?'remove':(string)($_POST['action']??'');
-            if($action==='add') cart_add_price((int)($_POST['price_id']??0),(int)($_POST['amount']??1));
-            elseif($action==='update'){
-                $amount=(int)($_POST['amount']??1);
-                $delta=(int)($_POST['delta']??0);
-                if($delta!==0) $amount+=$delta;
-                $amount=max(1,min(999,$amount));
-                cart_update_item((int)($_POST['item_id']??0),$amount);
-            }
-            elseif($action==='remove') cart_remove_item((int)($_POST['item_id']??0));
+            cart_with_write_lock((int)(cart_current()['ID'] ?? 0), static function (): void {
+                $action=isset($_POST['remove'])?'remove':(string)($_POST['action']??'');
+                if($action==='add') cart_add_price((int)($_POST['price_id']??0),(int)($_POST['amount']??1));
+                elseif($action==='update'){
+                    $amount=(int)($_POST['amount']??1);
+                    $delta=(int)($_POST['delta']??0);
+                    if($delta!==0) $amount+=$delta;
+                    $amount=max(1,min(999,$amount));
+                    cart_update_item((int)($_POST['item_id']??0),$amount);
+                }
+                elseif($action==='remove') cart_remove_item((int)($_POST['item_id']??0));
+            });
             if(!$isAjax)$_SESSION['_cart_csrf']=bin2hex(random_bytes(24));
             if($isAjax){header('Content-Type: application/json; charset=utf-8');echo json_encode(cart_ajax_payload(),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
             header('Location: cart.php');exit;

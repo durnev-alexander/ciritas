@@ -44,6 +44,31 @@ function cart_get_or_create(): array {
     return cart_current() ?: cart_create();
 }
 
+// Coordinate the shop's writers even when the legacy cart tables use MyISAM.
+function cart_with_write_lock(int $cartId, callable $write): mixed {
+    if ($cartId < 1) return $write(); // A new cart has no shared ID yet.
+    if (($_SESSION['_order_review'] ?? null) === $cartId) {
+        throw new RuntimeException('Заказ требует сверки.');
+    }
+    $pdo = db();
+    $name = 'ciritas.cart.'.substr(hash('sha256', cfg('db.name').'/'.$cartId), 0, 40);
+    $lock = $pdo->prepare('SELECT GET_LOCK(?, 3)');
+    $lock->execute([$name]);
+    if ((int)$lock->fetchColumn() !== 1) throw new RuntimeException('Корзина занята.');
+    try {
+        $current = cart_current();
+        if (!$current || (int)$current['ID'] !== $cartId) throw new RuntimeException('Корзина уже закрыта.');
+        return $write($current);
+    } finally {
+        try {
+            $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$name]);
+        } catch (Throwable) {
+            // Closing the non-persistent connection also releases the lock.
+            error_log('CIRITAS cart unlock failed cart='.$cartId);
+        }
+    }
+}
+
 /**
  * Current license visibility. Supports legacy schemas before the admin migration.
  */
@@ -160,22 +185,16 @@ function cart_extra_product(int $id): ?array {
     return $q->fetch() ?: null;
 }
 
-function cart_checkout_total(array $cart): float {
-    $total = cart_base_total((int)$cart['ID']);
-    if ((int)($cart['Delivery'] ?? 0) === 1) $total += CART_COURIER_FEE;
-    $extra = cart_extra_product((int)($cart['ExtraProduct'] ?? 0));
+function cart_total_with_options(array $items, int $delivery, ?array $extra): float {
+    $total = cart_items_total($items);
+    if ($delivery === 1) $total += CART_COURIER_FEE;
     if ($extra) $total += (float)$extra['Price'];
-    return $total;
+    return round($total, 2);
 }
 
-function cart_set_checkout_options(int $type, int $delivery, int $extraProduct): void {
-    $cart = cart_current();
-    if (!$cart) throw new RuntimeException('Корзина не найдена.');
-    $type = $type === 1 ? 1 : 0;
-    $delivery = $delivery === 1 ? 1 : 0;
-    $extraProduct = cart_extra_product($extraProduct) ? $extraProduct : 0;
-    db()->prepare('UPDATE cart SET zType=?, Delivery=?, ExtraProduct=?, TotalSum=? WHERE ID=? AND Code=?')
-        ->execute([$type, $delivery, $extraProduct, cart_checkout_total(array_merge($cart, ['Delivery'=>$delivery,'ExtraProduct'=>$extraProduct])), (int)$cart['ID'], (string)$cart['Code']]);
+function cart_checkout_total(array $cart): float {
+    $extra = cart_extra_product((int)($cart['ExtraProduct'] ?? 0));
+    return cart_total_with_options(cart_items((int)$cart['ID']), (int)($cart['Delivery'] ?? 0), $extra);
 }
 
 function cart_total(?int $cartId = null): float {
