@@ -1,0 +1,42 @@
+name: ciritas-v15
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: ciritas_lab
+      MYSQL_USER: lab
+      MYSQL_PASSWORD: ${LAB_DB:?Missing LAB_DB}
+    volumes:
+      - data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/01-lab.sql:ro
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql --protocol TCP -h 127.0.0.1 -ulab ciritas_lab -Nse 'SELECT Name FROM csSoftProducts WHERE ID=1' | grep -q CIRITAS-LAB"]
+      interval: 4s
+      timeout: 4s
+      retries: 35
+      start_period: 25s
+  web:
+    build:
+      context: ..
+      dockerfile: lab/Dockerfile
+    environment:
+      LAB_DB: ${LAB_DB:?Missing LAB_DB}
+      LAB_ADMIN: ${LAB_ADMIN:?Missing LAB_ADMIN}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18155:80"
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "php", "/opt/lab/ready.php"]
+      interval: 10s
+      timeout: 6s
+      retries: 10
+networks:
+  private:
+    internal: true
+volumes:
+  data:

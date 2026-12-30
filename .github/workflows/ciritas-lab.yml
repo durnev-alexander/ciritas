@@ -1,0 +1,24 @@
+name: CIRITAS lab smoke
+on:
+  push:
+    branches: [docker-lab-v15]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build isolated synthetic lab and check the ordinary user flow
+        working-directory: lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LAB_DB="$(openssl rand -hex 24)" LAB_ADMIN="$(openssl rand -hex 24)"
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 200
+          docker compose exec -T web php /opt/lab/check.php
+          curl --fail --silent --max-time 10 http://127.0.0.1:18155/products.php | grep -q CIRITAS-LAB
