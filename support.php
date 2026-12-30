@@ -122,7 +122,10 @@ try{
 }catch(Throwable){}
 $selectedFaqTopic=(int)($faqTopics[0]['ID']??0);
 
-render_header('Поддержка');
+render_header('Поддержка', [
+    'title' => 'Техническая поддержка программ ЦИРИТАС — вопросы и ответы',
+    'description' => 'Найдите ответы на частые вопросы о программах ЦИРИТАС, узнайте, как получить помощь из приложения, или отправьте обращение в техническую поддержку.',
+]);
 ?>
 <section class="section public-compact-section"><div class="container">
 <div class="section-head"><div><h1>Поддержка</h1><p class="muted">Информация о технической поддержке</p></div></div>
