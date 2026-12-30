@@ -5,7 +5,13 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     csrf_check();
     $u=(string)($_POST['user']??''); $p=(string)($_POST['pass']??'');
     if ($adminUser!=='' && $adminHash!=='' && hash_equals($adminUser,$u) && password_verify($p,$adminHash)) {
-        $_SESSION['ciritas_admin']=true; redirect('index.php');
+        if (!session_regenerate_id()) {
+            http_response_code(500);
+            exit('Не удалось обновить сессию. Повторите вход.');
+        }
+        unset($_SESSION['_csrf']);
+        $_SESSION['ciritas_admin'] = true;
+        redirect('index.php');
     }
     $error='Неверное имя пользователя или пароль';
 }

@@ -1,5 +1,7 @@
 <?php
 require __DIR__ . '/../app/bootstrap.php';
+ini_set('session.use_strict_mode', '1');
+ini_set('session.cookie_httponly', '1');
 session_start();
 
 function cfg2(string $path, mixed $default = null): mixed { return cfg($path, $default); }
@@ -18,7 +20,15 @@ $adminHash = (string)($admin['password_hash'] ?? getenv('CIRITAS_ADMIN_PASSWORD_
 function admin_logged_in(): bool { return !empty($_SESSION['ciritas_admin']); }
 function admin_require_login(): void { if (!admin_logged_in()) { header('Location: login.php'); exit; } }
 function csrf_token(): string { if (empty($_SESSION['_csrf'])) $_SESSION['_csrf']=bin2hex(random_bytes(24)); return $_SESSION['_csrf']; }
-function csrf_check(): void { if (!hash_equals($_SESSION['_csrf'] ?? '', $_POST['_csrf'] ?? '')) { http_response_code(419); exit('CSRF validation failed'); } }
+function csrf_check(): void {
+    $expected = $_SESSION['_csrf'] ?? null;
+    $provided = $_POST['_csrf'] ?? null;
+    if (!is_string($expected) || $expected === '' || !is_string($provided)
+        || !hash_equals($expected, $provided)) {
+        http_response_code(419);
+        exit('CSRF validation failed');
+    }
+}
 function redirect(string $to): never { header('Location: '.$to); exit; }
 function column_exists(string $table, string $column): bool {
     static $cache=[]; $k="$table.$column"; if(isset($cache[$k])) return $cache[$k];
