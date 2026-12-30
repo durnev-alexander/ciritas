@@ -7,7 +7,7 @@ require __DIR__.'/includes/layout.php';
 if(session_status()!==PHP_SESSION_ACTIVE)session_start();
 if(empty($_SESSION['_order_csrf']))$_SESSION['_order_csrf']=bin2hex(random_bytes(24));
 $error='';$successId=0;$successNumber=0;$items=[];$cart=null;$total=0.0;$extraProducts=[];
-try{$cart=cart_current();$items=cart_items();$extraProducts=cart_extra_products();if($cart)$total=cart_checkout_total($cart);}catch(Throwable){$error='Не удалось загрузить корзину.';}
+try{$cart=cart_current();$items=cart_items();$extraProducts=cart_extra_products();}catch(Throwable){$error='Не удалось загрузить корзину.';}
 if(!$items && !$error){header('Location: cart.php');exit;}
 
 if($_SERVER['REQUEST_METHOD']==='POST' && $error===''){
@@ -43,8 +43,32 @@ render_header('Оформление заказа');
 <section class="section"><div class="container"><h1>Оформление заказа</h1><p class="lead">Все позиции корзины будут оформлены одним заказом.</p>
 <?php if($successId): ?><div class="content-card success-box"><h2>Заказ принят</h2><p>Номер заказа: <b>№ <?=htmlspecialchars((string)$successNumber)?></b>.</p><a class="btn btn-primary" href="products.php">Вернуться к продуктам</a></div><?php else: ?>
 <?php if($error): ?><div class="form-message error-box"><?=htmlspecialchars($error)?></div><?php endif; ?>
-<div class="content-card"><h2>Состав заказа</h2><?php foreach($items as $i): ?><div class="license-row"><span><?=htmlspecialchars(legacy((string)$i['ProductName']))?> — <?=htmlspecialchars(legacy((string)$i['Title']))?> × <?=(int)$i['Amount']?></span><strong><?=number_format((float)$i['Price']*(int)$i['Amount'],0,',',' ')?> ₽</strong></div><?php endforeach; ?><?php if($deliveryValue===1): ?><div class="license-row"><span>Курьерская доставка</span><strong>1 000 ₽</strong></div><?php endif; ?><?php $selectedExtra=cart_extra_product($extraValue); if($selectedExtra): ?><div class="license-row"><span><?=htmlspecialchars(legacy((string)$selectedExtra['Name']))?></span><strong><?=number_format((float)$selectedExtra['Price'],0,',',' ')?> ₽</strong></div><?php endif; ?><div class="cart-total"><span>Итого</span><strong><?=number_format($total,0,',',' ')?> ₽</strong></div><a href="cart.php">← Изменить корзину</a></div>
+<?php
+$baseTotal=cart_items_total($items);
+$previewTotal=$baseTotal;
+$withCourier=$deliveryValue===1;
+if($withCourier) $previewTotal+=CART_COURIER_FEE;
+?>
+<div class="content-card" data-order-base="<?=round($baseTotal*100)?>">
+    <h2>Состав заказа</h2>
+    <?php foreach($items as $i): ?>
+        <div class="license-row"><span><?=htmlspecialchars(legacy((string)$i['ProductName']))?> — <?=htmlspecialchars(legacy((string)$i['Title']))?> × <?=(int)$i['Amount']?></span><strong><?=number_format((float)$i['Price']*(int)$i['Amount'],0,',',' ')?> ₽</strong></div>
+    <?php endforeach; ?>
+    <div data-order-fee="<?=CART_COURIER_FEE*100?>" data-field="delivery" data-value="1" <?=$withCourier?'':'hidden'?>>
+        <div class="license-row"><span>Курьерская доставка</span><strong><?=number_format(CART_COURIER_FEE,0,',',' ')?> ₽</strong></div>
+    </div>
+    <?php foreach($extraProducts as $extra):
+        $selected=(int)$extra['ID']===$extraValue;
+        if($selected) $previewTotal+=(float)$extra['Price'];
+    ?>
+        <div data-order-fee="<?=round((float)$extra['Price']*100)?>" data-field="extra_product" data-value="<?=(int)$extra['ID']?>" <?=$selected?'':'hidden'?>>
+            <div class="license-row"><span><?=htmlspecialchars(legacy((string)$extra['Name']))?></span><strong><?=number_format((float)$extra['Price'],0,',',' ')?> ₽</strong></div>
+        </div>
+    <?php endforeach; ?>
+    <div class="cart-total"><span>Итого</span><strong data-order-total aria-live="polite"><?=number_format($previewTotal,0,',',' ')?> ₽</strong></div>
+    <a href="cart.php">← Изменить корзину</a>
+</div>
 <form class="content-card order-form" method="post"><input type="hidden" name="_csrf" value="<?=htmlspecialchars($_SESSION['_order_csrf'])?>"><h2>Параметры заказа</h2><div class="choice-grid"><label class="choice-card"><input type="radio" name="ztype" value="0" <?=$zTypeValue===0?'checked':''?>><span><b>На организацию</b><small>Заказ оформляется на юридическое лицо.</small></span></label><label class="choice-card"><input type="radio" name="ztype" value="1" <?=$zTypeValue===1?'checked':''?>><span><b>На физическое лицо</b><small>Заказ оформляется на частное лицо.</small></span></label></div>
-<h2>Доставка</h2><div class="choice-grid"><label class="choice-card"><input type="radio" name="delivery" value="0" <?=$deliveryValue===0?'checked':''?>><span><b>Почтой РФ</b><small>Бесплатно.</small></span></label><label class="choice-card"><input type="radio" name="delivery" value="1" <?=$deliveryValue===1?'checked':''?>><span><b>Курьерской службой</b><small>1 000 ₽.</small></span></label></div>
+<h2>Доставка</h2><div class="choice-grid"><label class="choice-card"><input type="radio" name="delivery" value="0" <?=$deliveryValue===0?'checked':''?>><span><b>Почтой РФ</b><small>Бесплатно.</small></span></label><label class="choice-card"><input type="radio" name="delivery" value="1" <?=$deliveryValue===1?'checked':''?>><span><b>Курьерской службой</b><small><?=number_format(CART_COURIER_FEE,0,',',' ')?> ₽.</small></span></label></div>
 <?php if($extraProducts): ?><h2>Дополнительно</h2><label class="field"><span>Дополнительный товар / услуга</span><select class="input" name="extra_product"><option value="0">Не выбрано</option><?php foreach($extraProducts as $extra): ?><option value="<?=(int)$extra['ID']?>" <?=$extraValue===(int)$extra['ID']?'selected':''?>><?=htmlspecialchars(legacy((string)$extra['Name']))?> — <?=number_format((float)$extra['Price'],0,',',' ')?> ₽</option><?php endforeach; ?></select></label><?php endif; ?>
 <h2>Заказчик</h2><div class="form-grid-public"><label class="field"><span>Организация</span><input class="input" name="organization" maxlength="255" value="<?=ov('organization')?>"></label><label class="field"><span>Почтовый адрес *</span><input class="input" name="postaddr" required maxlength="255" value="<?=ov('postaddr')?>"></label><label class="field"><span>Фамилия</span><input class="input" name="lastname" maxlength="50" value="<?=ov('lastname')?>"></label><label class="field"><span>Имя</span><input class="input" name="firstname" maxlength="50" value="<?=ov('firstname')?>"></label><label class="field"><span>Отчество</span><input class="input" name="middlename" maxlength="50" value="<?=ov('middlename')?>"></label><label class="field"><span>Телефон</span><input class="input" name="phone" maxlength="50" value="<?=ov('phone')?>"></label><label class="field"><span>E-mail</span><input class="input" type="email" name="email" maxlength="100" value="<?=ov('email')?>"></label><label class="field"><span>Как узнали о нас</span><input class="input" name="wherefrom" maxlength="255" value="<?=ov('wherefrom')?>"></label></div><details><summary>Реквизиты организации</summary><div class="form-grid-public" style="margin-top:16px"><label class="field"><span>Юридический адрес</span><input class="input" name="legaladdr" value="<?=ov('legaladdr')?>"></label><label class="field"><span>ИНН</span><input class="input" name="inn" value="<?=ov('inn')?>"></label><label class="field"><span>КПП</span><input class="input" name="kpp" value="<?=ov('kpp')?>"></label><label class="field"><span>ОКПО</span><input class="input" name="okpo" value="<?=ov('okpo')?>"></label><label class="field"><span>ОКОНХ</span><input class="input" name="okonh" value="<?=ov('okonh')?>"></label><label class="field"><span>БИК</span><input class="input" name="bik" value="<?=ov('bik')?>"></label><label class="field"><span>Банк</span><input class="input" name="bank" value="<?=ov('bank')?>"></label><label class="field"><span>Расчётный счёт</span><input class="input" name="raccount" value="<?=ov('raccount')?>"></label><label class="field"><span>Корреспондентский счёт</span><input class="input" name="kaccount" value="<?=ov('kaccount')?>"></label><label class="field"><span>Факс</span><input class="input" name="fax" value="<?=ov('fax')?>"></label></div></details><label class="field"><span>Комментарий</span><textarea class="input" name="comments" rows="5"><?=ov('comments')?></textarea></label><button class="btn btn-primary" type="submit">Оформить заказ</button></form><?php endif; ?></div></section><?php render_footer();

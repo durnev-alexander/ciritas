@@ -48,11 +48,32 @@ document.addEventListener('DOMContentLoaded',()=>{
     }
   }
 
+  const orderForm=document.querySelector('form.order-form');
+  const orderSummary=document.querySelector('[data-order-base]');
+  if(orderForm && orderSummary){
+    // Preview in kopecks. PHP calculates the actual order total independently.
+    const updateOrderTotal=()=>{
+      let total=Number(orderSummary.dataset.orderBase);
+      orderSummary.querySelectorAll('[data-order-fee]').forEach(row=>{
+        const control=orderForm.elements.namedItem(row.dataset.field);
+        row.hidden=!control || control.value!==row.dataset.value;
+        if(!row.hidden) total+=Number(row.dataset.orderFee);
+      });
+      orderSummary.querySelector('[data-order-total]').textContent=
+        Math.round(total/100).toLocaleString('ru-RU')+' ₽';
+    };
+    orderForm.addEventListener('change',updateOrderTotal);
+    window.addEventListener('pageshow',updateOrderTotal);
+    updateOrderTotal();
+  }
+
   const licenseForms=[...document.querySelectorAll('form.inline-form[action="cart.php"]')].filter(form=>form.querySelector('input[name="action"][value="add"]')&&form.querySelector('input[name="price_id"]'));
   const cartSummary=document.querySelector('[data-cart-summary]');
-  const setCsrf=value=>{
+  const setCartCsrf=value=>{
     if(!value)return;
-    document.querySelectorAll('input[name="_csrf"]').forEach(input=>{input.value=value;});
+    // Checkout and support have their own form tokens.
+    document.querySelectorAll('form[action="cart.php"] input[name="_csrf"], form.cart-qty-control input[name="_csrf"]')
+      .forEach(input=>{input.value=value;});
   };
   const trashIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg>';
   const syncCatalogQtyButton=form=>{
@@ -85,7 +106,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   };
   const applyState=state=>{
     updateCartCount(state);
-    setCsrf(state.csrf||'');
+    setCartCsrf(state.csrf||'');
     licenseForms.forEach(form=>{
       const priceId=String(parseInt(form.querySelector('input[name="price_id"]').value||'0',10));
       const item=(state.items||{})[priceId]||null;

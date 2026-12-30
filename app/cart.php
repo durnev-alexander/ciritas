@@ -1,5 +1,7 @@
 <?php
 
+const CART_COURIER_FEE = 1000;
+
 function cart_cookie_options(): array {
     return [
         'expires' => time() + 60 * 60 * 24 * 5,
@@ -21,7 +23,15 @@ function cart_current(): ?array {
 
 function cart_create(): array {
     $code = bin2hex(random_bytes(8));
-    db()->prepare('INSERT INTO cart (zDate, Code) VALUES (?, ?)')->execute([time(), $code]);
+    // In strict mode the legacy NOT NULL text column needs an explicit value.
+    try {
+        $insert = db()->prepare("INSERT INTO cart (zDate, Code, Comments) VALUES (?, ?, '')");
+    } catch (PDOException $e) {
+        // Older schemas may omit Comments. Only retry preparation, never a write.
+        if (($e->errorInfo[1] ?? null) !== 1054) throw $e;
+        $insert = db()->prepare('INSERT INTO cart (zDate, Code) VALUES (?, ?)');
+    }
+    $insert->execute([time(), $code]);
     $id = (int)db()->lastInsertId();
     setcookie('cartID', (string)$id, cart_cookie_options());
     setcookie('cartCode', $code, cart_cookie_options());
@@ -125,10 +135,14 @@ function cart_items(?int $cartId = null): array {
     return $q->fetchAll();
 }
 
-function cart_base_total(?int $cartId = null): float {
+function cart_items_total(array $items): float {
     $total = 0.0;
-    foreach (cart_items($cartId) as $item) $total += (float)$item['Price'] * (int)$item['Amount'];
+    foreach ($items as $item) $total += (float)$item['Price'] * (int)$item['Amount'];
     return $total;
+}
+
+function cart_base_total(?int $cartId = null): float {
+    return cart_items_total(cart_items($cartId));
 }
 
 function cart_extra_products(): array {
@@ -148,7 +162,7 @@ function cart_extra_product(int $id): ?array {
 
 function cart_checkout_total(array $cart): float {
     $total = cart_base_total((int)$cart['ID']);
-    if ((int)($cart['Delivery'] ?? 0) === 1) $total += 1000;
+    if ((int)($cart['Delivery'] ?? 0) === 1) $total += CART_COURIER_FEE;
     $extra = cart_extra_product((int)($cart['ExtraProduct'] ?? 0));
     if ($extra) $total += (float)$extra['Price'];
     return $total;
