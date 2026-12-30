@@ -12,6 +12,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Parse Windows launcher without executing it
+        shell: pwsh
+        run: |
+          $issues = $null
+          $tokens = $null
+          $path = (Resolve-Path 'lab/Start.ps1').Path
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$issues)
+          if ($issues.Count) { throw ($issues | Out-String) }
       - name: Build isolated synthetic lab and check the ordinary user flow
         working-directory: lab
         shell: bash
