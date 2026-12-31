@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         if(!row.hidden) total+=Number(row.dataset.orderFee);
       });
       orderSummary.querySelector('[data-order-total]').textContent=
-        Math.round(total/100).toLocaleString('ru-RU')+' ₽';
+        (total/100).toLocaleString('ru-RU',{minimumFractionDigits:total%100?2:0,maximumFractionDigits:2})+' ₽';
     };
     orderForm.addEventListener('change',updateOrderTotal);
     window.addEventListener('pageshow',updateOrderTotal);

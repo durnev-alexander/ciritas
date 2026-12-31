@@ -28,7 +28,7 @@ function order_send_notification(array $order): bool {
         'На сайте ЦИРИТАС оформлен новый заказ.',
         '',
         'Номер: '.($number !== '' ? $number : '—'),
-        'Сумма: '.number_format((float)($order['total'] ?? 0), 0, ',', ' ').' ₽',
+        'Сумма: '.cart_money((float)($order['total'] ?? 0)).' ₽',
         'Заказчик: '.trim((string)($order['organization'] ?? '')),
         'Контакт: '.trim((string)($order['contact'] ?? '')),
         'Телефон: '.trim((string)($order['phone'] ?? '')),

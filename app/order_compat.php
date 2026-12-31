@@ -31,97 +31,140 @@ function order_db_text(string $value): string {
     return mb_convert_encoding($value, 'Windows-1251', 'UTF-8');
 }
 
-function order_next_number(): int {
-    try {
-        $pdo = db();
-        $st = $pdo->prepare("UPDATE csSettings SET Value=LAST_INSERT_ID(CAST(Value AS UNSIGNED)+1) WHERE Name='LastOrderNumber'");
-        $st->execute();
-        if ($st->rowCount() > 0) {
-            $number = (int)$pdo->query('SELECT LAST_INSERT_ID()')->fetchColumn();
-            if ($number > 0) return $number;
-        }
-    } catch (Throwable) {
-        // Fall back to an order ID-based value when the legacy setting is unavailable.
-    }
-    return 0;
-}
-
-function order_insert(array $values): int {
-    $columns = order_columns();
-    $data = [];
-    foreach ($values as $column => $value) {
-        if (isset($columns[$column])) $data[$column] = $value;
-    }
-    if (!$data) throw new RuntimeException('Не удалось сопоставить поля заказа со схемой csOrders.');
-
-    $names = array_keys($data);
-    $quoted = array_map(static fn(string $name): string => '`'.$name.'`', $names);
-    $sql = 'INSERT INTO csOrders ('.implode(',', $quoted).') VALUES ('.implode(',', array_fill(0, count($names), '?')).')';
-    db()->prepare($sql)->execute(array_values($data));
-    return (int)db()->lastInsertId();
-}
-
 final class OrderNeedsReview extends RuntimeException {}
 final class OrderAmountTooLarge extends RuntimeException {}
+final class OrderQuoteChanged extends RuntimeException {}
 
-// Check both legacy amounts before either non-transactional write.
-function order_check_total(PDO $pdo, float $total): void {
-    $orderType = order_columns()['TotalSum']['Type'] ?? null;
-    $cartType = $pdo->query("SHOW COLUMNS FROM cart LIKE 'TotalSum'")->fetchColumn(1);
-    if (!$orderType || !$cartType) throw new RuntimeException('Нет поля суммы заказа.');
-    foreach ([$orderType, $cartType] as $type) {
-        if (preg_match('/^decimal\((\d+),(\d+)\)/i', $type, $digits)
-            && abs($total) >= 10 ** ((int)$digits[1] - (int)$digits[2])) {
-            throw new OrderAmountTooLarge();
+// Bind the form to the server's actual offer, including the selectable options.
+function order_quote(array $items, array $extras): string {
+    return hash('sha256', serialize([$items, $extras, CART_COURIER_FEE]));
+}
+
+function order_cents(string $price): int {
+    if (!preg_match('/^([0-9]{1,9})(?:\.(\d{1,2}))?$/D', $price, $m)) {
+        throw new RuntimeException('Неверная цена.');
+    }
+    return (int)$m[1] * 100 + (int)str_pad($m[2] ?? '', 2, '0');
+}
+
+function order_decimal(int $cents): string {
+    return sprintf('%d.%02d', intdiv($cents, 100), $cents % 100);
+}
+
+// Save only the selected options. Catalogue strings are converted once, before JSON encoding.
+function order_snapshot(int $cartId, int $type, int $delivery, int $extraId, string $quote): array {
+    $items = cart_items($cartId);
+    $extras = cart_extra_products();
+    if (!$items || cart_unavailable_ids($cartId, $items)
+        || !hash_equals(order_quote($items, $extras), $quote)
+        || !in_array($delivery, [0, 1], true) || !in_array($type, [0, 1], true)) {
+        throw new OrderQuoteChanged();
+    }
+    $shipping = $delivery * CART_COURIER_FEE * 100;
+    $total = $shipping;
+    $extra = null;
+    foreach ($extras as $option) {
+        if ((int)$option['ID'] !== $extraId) continue;
+        $price = order_cents($option['Price']);
+        $total += $price;
+        $extra = ['ID'=>$extraId, 'Name'=>legacy($option['Name']), 'Price'=>order_decimal($price)];
+        break;
+    }
+    if ($extraId !== 0 && !$extra) throw new OrderQuoteChanged();
+    $lines = [];
+    foreach ($items as $item) {
+        $qty = (int)$item['Amount'];
+        if ($qty < 1 || $qty > 999) throw new OrderQuoteChanged();
+        $price = order_cents($item['Price']);
+        $sum = $price * $qty;
+        $total += $sum;
+        $lines[] = [
+            'ID'=>(int)$item['ID'], 'ProductID'=>(int)$item['ProductID'], 'PriceID'=>(int)$item['PriceID'],
+            'ProductName'=>legacy($item['ProductName']), 'Title'=>legacy($item['Title']),
+            'Amount'=>$qty, 'Price'=>order_decimal($price), 'LineTotal'=>order_decimal($sum),
+        ];
+    }
+    if ($total > 9999999) throw new OrderAmountTooLarge(); // DECIMAL(7,2)
+    return [
+        'version'=>1, 'zType'=>$type, 'Delivery'=>$delivery, 'DeliveryPrice'=>order_decimal($shipping),
+        'items'=>$lines, 'extra'=>$extra, 'TotalSum'=>order_decimal($total),
+    ];
+}
+
+// This singleton row also lets the deployment tool stop new writes before a rollback.
+function order_allocate(PDO $pdo): array {
+    $seq = $pdo->query('SELECT LastID, LastNumber, Enabled FROM csOrderSequenceV15 WHERE ID=1 FOR UPDATE')->fetch();
+    if (!$seq || (int)$seq['Enabled'] !== 1) throw new RuntimeException('Оформление недоступно.');
+    $id = (int)$seq['LastID'];
+    $number = (int)$seq['LastNumber'];
+    foreach (['csOrders', 'csOrdersV15'] as $table) {
+        $max = $pdo->query("SELECT MAX(ID), MAX(OrderNumber) FROM $table")->fetch(PDO::FETCH_NUM);
+        $id = max($id, (int)$max[0]);
+        $number = max($number, (int)$max[1]);
+    }
+    $settings = $pdo->query("SELECT Value FROM csSettings WHERE Name='LastOrderNumber'");
+    foreach ($settings as $setting) {
+        $value = trim((string)$setting['Value']);
+        if (!preg_match('/^[0-9]+$/D', $value)) throw new RuntimeException('Некорректный счётчик.');
+        $number = max($number, (int)$value);
+    }
+    if ($id >= 2147483647 || $number >= 2147483647) throw new RuntimeException('Нет свободного номера.');
+    $update = $pdo->prepare('UPDATE csOrderSequenceV15 SET LastID=?, LastNumber=? WHERE ID=1 AND Enabled=1');
+    $update->execute([++$id, ++$number]);
+    if ($update->rowCount() !== 1) throw new RuntimeException('Не удалось выделить номер.');
+    return [$id, $number];
+}
+
+function order_write(PDO $pdo, array $data): void {
+    $columns = array_keys($data);
+    foreach ($columns as $key) {
+        if (!preg_match('/^[A-Za-z][A-Za-z0-9_]*$/D', $key)) throw new LogicException('Недопустимое поле.');
+    }
+    $names = implode(',', array_map(static fn($key) => '`'.$key.'`', $columns));
+    $marks = implode(',', array_fill(0, count($columns), '?'));
+    $pdo->prepare("INSERT INTO csOrdersV15 ($names) VALUES ($marks)")->execute(array_values($data));
+    // Some hosts truncate overflowing fields instead of rejecting the insert.
+    $check = $pdo->prepare("SELECT $names FROM csOrdersV15 WHERE ID=?");
+    $check->execute([$data['ID']]);
+    $saved = $check->fetch();
+    foreach ($data as $key => $value) {
+        if (!isset($saved[$key]) || (string)$saved[$key] !== (string)$value) {
+            throw new RuntimeException('Не удалось проверить сохранённый заказ.');
         }
     }
 }
 
-// Called under the same cart lock as shop edits. Never retry an INSERT on failure.
-function order_save(array $cart, array $values, int $type, int $delivery, int $extraId): array {
+// The caller holds the cart lock. Only InnoDB participates in writes.
+// The unique CartID is the closure record, including after a lost COMMIT response.
+function order_save(array $cart, array $values, int $type, int $delivery, int $extraId, string $quote): array {
     $pdo = db();
     $cartId = (int)$cart['ID'];
-    $items = cart_items($cartId);
-    if (!$items) throw new RuntimeException('Корзина пуста.');
-    $extra = cart_extra_product($extraId);
-    $delivery = $delivery === 1 ? 1 : 0;
-    $total = cart_total_with_options($items, $delivery, $extra);
-    order_check_total($pdo, $total);
-    $id = null;
-    $number = 0;
+    $snapshot = order_snapshot($cartId, $type, $delivery, $extraId, $quote);
+    $payload = json_encode($snapshot, JSON_THROW_ON_ERROR);
+    $total = $snapshot['TotalSum'];
+    $committing = false;
+    // Refuse checkout after an incomplete restore or an engine change.
+    $engines = $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('csOrdersV15','csOrderSequenceV15')
+        AND ENGINE='InnoDB'")->fetchColumn();
+    if ((int)$engines !== 2) throw new RuntimeException('Оформление недоступно.');
     $pdo->beginTransaction();
     try {
-        $number = order_next_number();
-        $id = order_insert(['OrderNumber'=>$number, 'TotalSum'=>$total] + $values);
-        if ($id < 1) throw new RuntimeException('Нет идентификатора заказа.');
-        $link = $pdo->prepare('UPDATE cart SET IsOrdered=?, TotalSum=?, zType=?, Delivery=?, ExtraProduct=?
-            WHERE ID=? AND Code=? AND (IsOrdered IS NULL OR IsOrdered=0)');
-        $link->execute([$id, $total, $type === 1 ? 1 : 0, $delivery, (int)($extra['ID'] ?? 0), $cartId, $cart['Code']]);
-        if ($link->rowCount() !== 1) throw new RuntimeException('Не удалось связать заказ с корзиной.');
-
-        // A non-strict server can silently clip a legacy DECIMAL amount.
-        $check = $pdo->prepare('SELECT c.TotalSum AS CartTotal, o.TotalSum AS OrderTotal
-            FROM cart c JOIN csOrders o ON o.ID=c.IsOrdered WHERE c.ID=? AND o.ID=?');
-        $check->execute([$cartId, $id]);
-        $row = $check->fetch();
-        if (!$row || (float)$row['CartTotal'] !== $total || (float)$row['OrderTotal'] !== $total) {
-            throw new RuntimeException('Не удалось подтвердить сумму заказа.');
-        }
+        [$id, $number] = order_allocate($pdo);
+        order_write($pdo, [
+            'ID'=>$id, 'OrderNumber'=>$number, 'CartID'=>$cartId,
+            'TotalSum'=>$total, 'OrderSnapshot'=>$payload,
+        ] + $values);
+        $committing = true;
         if (!$pdo->commit()) throw new RuntimeException('Не удалось подтвердить запись заказа.');
-        return [$id, $number ?: $id, $total];
+        return [$id, $number, (float)$total];
     } catch (Throwable $error) {
-        // MyISAM can retain either write after rollback. Keep evidence for reconciliation.
         try {
-            if ($pdo->inTransaction() && !$pdo->rollBack()) throw new RuntimeException();
-            $check = $pdo->prepare('SELECT IsOrdered, EXISTS(SELECT 1 FROM csOrders WHERE ID=?) AS HasOrder
-                FROM cart WHERE ID=? AND Code=?');
-            $check->execute([$id, $cartId, $cart['Code']]);
-            $row = $check->fetch();
-            $review = !$row || $id === 0 || $row['HasOrder'] || (int)$row['IsOrdered'] !== 0;
+            if ($pdo->inTransaction()) $pdo->rollBack();
         } catch (Throwable) {
-            $review = true;
+            // A broken connection cannot commit an unfinished transaction.
         }
-        if ($review) {
+        if ($committing) {
             error_log(sprintf('CIRITAS order review cart=%d order=%d number=%d', $cartId, $id, $number));
             throw new OrderNeedsReview();
         }

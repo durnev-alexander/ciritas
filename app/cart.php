@@ -16,7 +16,8 @@ function cart_current(): ?array {
     $id = (int)($_COOKIE['cartID'] ?? 0);
     $code = (string)($_COOKIE['cartCode'] ?? '');
     if ($id < 1 || $code === '') return null;
-    $q = db()->prepare('SELECT * FROM cart WHERE ID=? AND Code=? AND (IsOrdered IS NULL OR IsOrdered=0) LIMIT 1');
+    $q = db()->prepare('SELECT * FROM cart WHERE ID=? AND Code=? AND (IsOrdered IS NULL OR IsOrdered=0)
+        AND NOT EXISTS (SELECT 1 FROM csOrdersV15 o WHERE o.CartID=cart.ID) LIMIT 1');
     $q->execute([$id, $code]);
     return $q->fetch() ?: null;
 }
@@ -127,7 +128,7 @@ function cart_add_price(int $priceId, int $amount = 1): void {
     $itemId = (int)($q->fetchColumn() ?: 0);
     $amount = max(1, min(999, $amount));
     if ($itemId) {
-        db()->prepare('UPDATE cart_items SET Amount=Amount+? WHERE ID=? AND CartID=?')->execute([$amount, $itemId, (int)$cart['ID']]);
+        db()->prepare('UPDATE cart_items SET Amount=LEAST(999,Amount+?) WHERE ID=? AND CartID=?')->execute([$amount, $itemId, (int)$cart['ID']]);
     } else {
         db()->prepare('INSERT INTO cart_items (CartID, ProductID, PriceID, Amount) VALUES (?, ?, ?, ?)')->execute([(int)$cart['ID'], (int)$price['SoftProductID'], $priceId, $amount]);
     }
@@ -154,10 +155,20 @@ function cart_items(?int $cartId = null): array {
         if (!$cart) return [];
         $cartId = (int)$cart['ID'];
     }
-    $sql = 'SELECT ci.ID,ci.CartID,ci.ProductID,ci.PriceID,ci.Amount,p.Title,p.Price,sp.Name AS ProductName FROM cart_items ci JOIN csSoftPrices p ON p.ID=ci.PriceID JOIN csSoftProducts sp ON sp.ID=ci.ProductID WHERE ci.CartID=? AND sp.IsActive=1 AND '.price_active_condition('p').' ORDER BY sp.Name,p.Title';
+    $sql = 'SELECT ci.ID,ci.CartID,ci.ProductID,ci.PriceID,ci.Amount,p.Title,p.Price,sp.Name AS ProductName FROM cart_items ci JOIN csSoftPrices p ON p.ID=ci.PriceID AND p.SoftProductID=ci.ProductID JOIN csSoftProducts sp ON sp.ID=ci.ProductID WHERE ci.CartID=? AND sp.IsActive=1 AND '.price_active_condition('p').' ORDER BY sp.Name,p.Title,ci.ID';
     $q = db()->prepare($sql);
     $q->execute([$cartId]);
     return $q->fetchAll();
+}
+
+function cart_unavailable_ids(int $cartId, array $items): array {
+    $query = db()->prepare('SELECT ID FROM cart_items WHERE CartID=?');
+    $query->execute([$cartId]);
+    return array_diff($query->fetchAll(PDO::FETCH_COLUMN), array_column($items, 'ID'));
+}
+
+function cart_money(float $value): string {
+    return number_format($value, (int)round($value * 100) % 100 ? 2 : 0, ',', ' ');
 }
 
 function cart_items_total(array $items): float {
@@ -172,7 +183,7 @@ function cart_base_total(?int $cartId = null): float {
 
 function cart_extra_products(): array {
     try {
-        return db()->query("SELECT ID,Name,Price FROM csPriceItems WHERE PriceSectionID=7 AND IsActive=1 ORDER BY Price,Name")->fetchAll();
+        return db()->query("SELECT ID,Name,Price FROM csPriceItems WHERE PriceSectionID=7 AND IsActive=1 ORDER BY Price,Name,ID")->fetchAll();
     } catch (Throwable) {
         return [];
     }

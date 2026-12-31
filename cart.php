@@ -60,6 +60,15 @@ function cart_catalog_licenses(): array {
 
 function cart_render_summary(array $items, float $total): string {
     ob_start();
+    $cart = cart_current();
+    if ($cart) foreach (cart_unavailable_ids((int)$cart['ID'], $items) as $missing): ?>
+<form class="content-card" method="post">
+    <input type="hidden" name="_csrf" value="<?=htmlspecialchars($_SESSION['_cart_csrf'])?>">
+    <input type="hidden" name="action" value="remove">
+    <input type="hidden" name="item_id" value="<?=(int)$missing?>">
+    Лицензия больше недоступна. <button class="btn" type="submit">Убрать из корзины</button>
+</form>
+<?php endforeach;
     if(!$items): ?>
 <div class="content-card cart-content-card"><h2>Корзина пуста</h2><p class="muted">Добавьте нужную лицензию из списка ниже.</p></div>
 <?php else: ?>
@@ -71,16 +80,16 @@ function cart_render_summary(array $items, float $total): string {
         <div class="cart-field-value cart-product-value"><div class="cart-product-line"><strong><?=htmlspecialchars(legacy((string)$item['ProductName']))?></strong><span class="cart-license-inline"><?=htmlspecialchars(legacy((string)$item['Title']))?></span></div></div>
     </div>
     <div class="cart-metrics">
-        <div class="cart-field cart-price"><div class="cart-field-label">Цена</div><div class="cart-field-value"><?=number_format((float)$item['Price'],0,',',' ')?> ₽</div></div>
+        <div class="cart-field cart-price"><div class="cart-field-label">Цена</div><div class="cart-field-value"><?=cart_money((float)$item['Price'])?> ₽</div></div>
         <div class="cart-field cart-quantity">
             <div class="cart-field-label">Количество</div>
             <div class="cart-field-value"><form class="cart-qty-control" method="post"><input type="hidden" name="_csrf" value="<?=htmlspecialchars($_SESSION['_cart_csrf'])?>"><input type="hidden" name="action" value="update"><input type="hidden" name="item_id" value="<?=(int)$item['ID']?>"><?php if((int)$item['Amount']<=1): ?><button class="cart-qty-btn cart-qty-remove-btn" type="submit" name="remove" value="1" title="Удалить из корзины" aria-label="Удалить из корзины"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg></button><?php else: ?><button class="cart-qty-btn" type="submit" name="delta" value="-1" aria-label="Уменьшить количество">−</button><?php endif; ?><input class="cart-qty-input" type="number" min="1" max="999" name="amount" value="<?=(int)$item['Amount']?>" aria-label="Количество"><button class="cart-qty-btn" type="submit" name="delta" value="1" aria-label="Увеличить количество">+</button></form></div>
         </div>
-        <div class="cart-field cart-sum"><div class="cart-field-label">Сумма</div><div class="cart-field-value"><strong><?=number_format($sum,0,',',' ')?> ₽</strong></div></div>
+        <div class="cart-field cart-sum"><div class="cart-field-label">Сумма</div><div class="cart-field-value"><strong><?=cart_money($sum)?> ₽</strong></div></div>
     </div>
 </article>
 <?php endforeach; ?>
-</div><div class="cart-total"><span>Итого</span><strong><?=number_format($total,0,',',' ')?> ₽</strong></div><div class="product-actions cart-actions"><a class="btn btn-primary" href="order.php">Оформить заказ</a></div></div>
+</div><div class="cart-total"><span>Итого</span><strong><?=cart_money($total)?> ₽</strong></div><div class="product-actions cart-actions"><a class="btn btn-primary" href="order.php">Оформить заказ</a></div></div>
 <?php endif;
     return (string)ob_get_clean();
 }
@@ -149,7 +158,7 @@ render_header('Корзина');
 </div>
 <?php if($catalog): ?><div id="cartLicenseList" class="license-list">
 <?php foreach($catalog as $price): $title=legacy((string)($price['Title']??$price['Name']??'Лицензия')); ?>
-<div class="license-row" data-license-search="<?=htmlspecialchars(legacy((string)$price['ProductName']).' '.$title,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')?>"><div><div><strong><?=htmlspecialchars(legacy((string)$price['ProductName']))?></strong> <?=htmlspecialchars($title)?></div><div class="muted"><?=number_format((float)($price['Price']??0),0,',',' ')?> ₽</div></div><?php if((int)($price['OrderAllow']??1)===1): ?><form class="inline-form" method="post" action="cart.php"><input type="hidden" name="_csrf" value="<?=htmlspecialchars($_SESSION['_cart_csrf'])?>"><input type="hidden" name="action" value="add"><input type="hidden" name="price_id" value="<?=(int)$price['ID']?>"><div class="cart-qty-control cart-catalog-qty" data-catalog-qty>
+<div class="license-row" data-license-search="<?=htmlspecialchars(legacy((string)$price['ProductName']).' '.$title,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')?>"><div><div><strong><?=htmlspecialchars(legacy((string)$price['ProductName']))?></strong> <?=htmlspecialchars($title)?></div><div class="muted"><?=cart_money((float)($price['Price']??0))?> ₽</div></div><?php if((int)($price['OrderAllow']??1)===1): ?><form class="inline-form" method="post" action="cart.php"><input type="hidden" name="_csrf" value="<?=htmlspecialchars($_SESSION['_cart_csrf'])?>"><input type="hidden" name="action" value="add"><input type="hidden" name="price_id" value="<?=(int)$price['ID']?>"><div class="cart-qty-control cart-catalog-qty" data-catalog-qty>
 <button class="cart-qty-btn cart-qty-remove-btn" type="button" data-qty-minus aria-label="Удалить из корзины" title="Удалить из корзины" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg></button>
 <input class="cart-qty-input" type="number" name="amount" min="1" max="999" value="1" aria-label="Количество лицензий">
 <button class="cart-qty-btn" type="button" data-qty-plus aria-label="Увеличить количество" title="Увеличить количество">+</button>
