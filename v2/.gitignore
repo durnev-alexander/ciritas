@@ -1,0 +1,11 @@
+node_modules/
+.next/
+cache/
+public/
+.local/
+.env*
+*.tsbuildinfo
+next-env.d.ts
+*.log
+coverage/
+test-results/

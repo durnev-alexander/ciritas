@@ -1,0 +1,37 @@
+{
+  "name": "ciritas-web",
+  "version": "2.0.0-dev",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "build": "node scripts/assets.mjs && next build --webpack",
+    "dev": "node scripts/assets.mjs && next dev --webpack --hostname 127.0.0.1 --port 18156",
+    "start": "next start --hostname 127.0.0.1 --port 18156",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "db:setup": "node scripts/setup.mjs",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sanitize-html": "2.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/sanitize-html": "2.16.2",
+    "cheerio": "1.2.0",
+    "playwright-core": "1.66.1",
+    "prettier": "3.6.2",
+    "typescript": "~5.9.3"
+  }
+}
