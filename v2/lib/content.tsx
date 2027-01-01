@@ -22,6 +22,7 @@ export function clean(source: string) {
       'code',
       'b',
       'i',
+      'u',
     ],
     allowedAttributes: {
       '*': ['style', 'lang', 'align'],

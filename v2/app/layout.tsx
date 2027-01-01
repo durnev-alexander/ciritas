@@ -2,11 +2,32 @@ import { page } from '@/lib/db'
 import { Theme } from '@/lib/interactive'
 import { CartProvider, CartBadge } from '@/lib/cart'
 import type { ReactNode } from 'react'
+import { headers } from 'next/headers'
 
 export const dynamic = 'force-dynamic'
 const beforePaint =
   "try{document.documentElement.dataset.theme=localStorage.getItem('ciritas_theme')==='dark'?'dark':'light'}catch{document.documentElement.dataset.theme='light'}"
 export default async function Layout({ children }: { children: ReactNode }) {
+  const admin = (await headers()).get('x-ciritas-panel')
+  if (admin)
+    return (
+      <html lang="ru" suppressHydrationWarning>
+        <head>
+          <script
+            dangerouslySetInnerHTML={{
+              __html:
+                "try{let r=document.documentElement.dataset;r.theme=localStorage.getItem('ciritas_theme')||'" +
+                (admin === 'login.php' ? 'light' : 'dark') +
+                "';r.fontSize=localStorage.getItem('ciritas_admin_font_size')||'normal'}catch{}",
+            }}
+          />
+          {['admin', 'button-unify', 'notice', 'modal', 'studio'].map((name) => (
+            <link key={name} rel="stylesheet" href={'/admin-modern/assets/css/' + name + '.css'} />
+          ))}
+        </head>
+        <body>{children}</body>
+      </html>
+    )
   const {
     content: { footer },
   } = await page('/')

@@ -13,7 +13,7 @@ function current(req: NextRequest) {
 }
 async function summary(key: string) {
   const { rows } = await db().query(
-    'select license_id,id as item_id,quantity as amount from preview_cart where cart_key=$1',
+    'select l.id as license_id,c.id as item_id,c.quantity as amount from preview_cart c join licenses l on l.id=c.license_id join products p on p.id=l.product_id where p.order_allowed and cart_key=$1',
     [key],
   )
   const items = Object.fromEntries(rows.map(({ license_id, ...item }) => [license_id, item]))

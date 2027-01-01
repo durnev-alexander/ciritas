@@ -47,9 +47,10 @@ export function db() {
   return (shared.previewDB ??= new Pool({
     host: '127.0.0.1',
     port: 18157,
-    database: 'ciritas_preview',
-    user: 'preview_web',
-    password: readFileSync('.local/web-password', 'utf8').trim(),
+    database: 'ciritas_studio',
+    user: 'studio_web',
+    options: '-c search_path=front',
+    password: readFileSync('.local/studio_web', 'utf8').trim(),
     max: 4,
     connectionTimeoutMillis: 3000,
     statement_timeout: 5000,
