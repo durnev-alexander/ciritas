@@ -9,6 +9,7 @@ grant select,insert,update,delete on all tables in schema catalog,content,ops to
 grant usage on all sequences in schema catalog,content,ops,studio to studio_admin;
 grant select,update on site.settings to studio_admin;
 grant select on studio.users,studio.templates to studio_admin;
+grant update(login,salt,verifier,must_change) on studio.users to studio_admin;
 grant select,insert,delete on studio.sessions,studio.failures to studio_admin;
 grant select,insert,update,delete on studio.order_notes to studio_admin;
 grant select,insert on media.objects,studio.audit to studio_admin;

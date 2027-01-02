@@ -1,5 +1,6 @@
 'use client'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react'
+import { useRouter } from 'next/navigation'
 
 export function EditForm({
   formId,
@@ -14,6 +15,8 @@ export function EditForm({
   upload: boolean
   children: ReactNode
 }) {
+  const router = useRouter()
+  const [refreshing, refresh] = useTransition()
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   return (
@@ -23,12 +26,37 @@ export function EditForm({
       action={action}
       className={style}
       encType={upload ? 'multipart/form-data' : undefined}
-      aria-busy={pending}
+      aria-busy={pending || refreshing}
       onSubmit={async (e) => {
         e.preventDefault()
-        if (pending) return
+        if (pending || refreshing) return
         const form = e.currentTarget
         const data = new FormData(form, (e.nativeEvent as SubmitEvent).submitter)
+        const group = data.get('kind')
+        const subsection = group === 'general' || group === 'footer'
+        if (subsection) {
+          for (const key of [...data.keys()]) {
+            if (!key.startsWith('before_')) continue
+            const field = key.slice(7)
+            if (data.get(field) === data.get(key)) {
+              data.delete(field)
+              data.delete(key)
+              data.delete('rev_' + field)
+            }
+          }
+        }
+        const operation = data.get('action')
+        const quick = operation === 'active' || operation === 'up' || operation === 'down'
+        if (quick) {
+          // Sorting never uploads a pending file or saves unrelated draft fields.
+          for (const name of [...data.keys()]) {
+            if (
+              !['_csrf', 'kind', 'id', 'rev', 'product_id', 'topic_filter', 'action'].includes(name) &&
+              !(operation === 'active' && name === 'active')
+            )
+              data.delete(name)
+          }
+        }
         setPending(true)
         setMessage('')
         try {
@@ -40,8 +68,32 @@ export function EditForm({
             redirect: 'error',
           })
           if (response.ok) {
-            const { next } = await response.json()
+            const { next, revisions } = await response.json()
             if (typeof next !== 'string' || !next.startsWith('/admin-modern/')) throw Error()
+            if (quick || subsection) {
+              if (subsection) {
+                for (const field of Object.keys(revisions)) {
+                  const input = (name: string) => form.elements.namedItem(name) as HTMLInputElement
+                  const value = String(data.get(field)).trim()
+                  input('rev_' + field).value = revisions[field]
+                  input('before_' + field).value = value
+                  if (input(field).value === data.get(field)) input(field).value = value
+                }
+              } else refresh(() => router.refresh())
+              setPending(false)
+              const status = document.getElementById('adminStatusBar')
+              if (status) {
+                status.className = 'admin-status-bar success'
+                status.textContent = subsection
+                  ? Object.keys(revisions).length
+                    ? 'Изменения сохранены'
+                    : 'Нет изменений'
+                  : operation === 'active'
+                    ? 'Активность сохранена'
+                    : 'Порядок сохранён'
+              }
+              return
+            }
             const target = new URL(next, location.origin)
             if (target.pathname === location.pathname && target.search === location.search) {
               history.replaceState(null, '', target)
@@ -68,6 +120,64 @@ export function EditForm({
         </div>
       )}
     </form>
+  )
+}
+
+export function ActivityControl({
+  on,
+  label,
+  labels,
+}: {
+  on: boolean
+  label: string
+  labels?: [string, string]
+}) {
+  return labels ? (
+    <button
+      type="submit"
+      className={'badge activity-badge ' + (on ? 'on' : 'off')}
+      name="active"
+      value={on ? '0' : '1'}
+      aria-label={label}
+      aria-pressed={on}
+      title={on ? 'Скрыть' : 'Показать'}
+    >
+      {labels[on ? 0 : 1]}
+    </button>
+  ) : (
+    <input
+      type="checkbox"
+      aria-label={label}
+      name="active"
+      value="1"
+      checked={on}
+      onChange={(e) => e.currentTarget.form?.requestSubmit()}
+    />
+  )
+}
+
+export function ShotViewer({ src, alt }: { src: string; alt: string }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  return (
+    <>
+      <button
+        type="button"
+        className="asset-shot-preview"
+        aria-haspopup="dialog"
+        aria-label={'Открыть скриншот' + (alt ? ' — ' + alt : '')}
+        onClick={() => dialog.current?.showModal()}
+      >
+        <img src={src} alt={alt} />
+      </button>
+      <dialog
+        ref={dialog}
+        className="admin-shot-viewer"
+        aria-label="Просмотр скриншота"
+        onClick={(event) => event.currentTarget.close()}
+      >
+        <img src={src} alt={alt} className="admin-shot-viewer-image" />
+      </dialog>
+    </>
   )
 }
 
@@ -236,13 +346,7 @@ export function Remove({ disabled = false, reason }: { disabled?: boolean; reaso
 }
 
 export { Editor } from './editor'
-export function TopicSelect({
-  options,
-  value,
-}: {
-  options: { id: string; title: string }[]
-  value: number
-}) {
+export function TopicSelect({ options, value }: { options: { id: string; title: string }[]; value: number }) {
   return (
     <select
       id="faqTopicFilter"

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { randomBytes, scryptSync } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
+import { matches, passwordRecord } from './password.mjs'
 import { load } from 'cheerio'
 import pg from 'pg'
 import { install } from '../migration/schema.mjs'
@@ -34,11 +35,17 @@ async function seed(db, pages, cart) {
       Object.values(data),
     )
   }
-  for (const login of ['admin', 'editor']) {
-    const salt = randomBytes(16).toString('hex')
-    const verifier = scryptSync(secret(login + '-password'), salt, 64).toString('hex')
-    await insert('studio.users', { login, role: login, salt, verifier })
-  }
+  await insert('studio.users', {
+    login: 'admin',
+    role: 'admin',
+    must_change: true,
+    ...(await passwordRecord('admin')),
+  })
+  await insert('studio.users', {
+    login: 'editor',
+    role: 'editor',
+    ...(await passwordRecord(secret('editor-password'))),
+  })
   const [home, , news, contacts, support, ...products] = pages
   for (const { path, title, description, indexable, content } of pages.slice(0, 5)) {
     const { heading, subtitle, sections } = content
@@ -238,6 +245,54 @@ async function setup() {
       await sql('002.sql')
       await seed(db, pages, cart)
       await db.query('set constraints all immediate')
+    } else if (
+      !(
+        await db.query(
+          "select 1 from information_schema.columns where table_schema='studio' and table_name='users' and column_name='must_change'",
+        )
+      ).rowCount
+    ) {
+      // One-time transition of the original generated local account only.
+      await db.query('alter table studio.users add column must_change boolean not null default false')
+      const {
+        rows: [admin],
+      } = await db.query(
+        "select salt,verifier from studio.users where login='admin' and role='admin' and enabled for update",
+      )
+      const legacy = local('admin-password')
+      if (admin && existsSync(legacy) && (await matches(readFileSync(legacy, 'utf8').trim(), admin))) {
+        const { salt, verifier } = await passwordRecord('admin')
+        await db.query("delete from studio.sessions where login='admin'")
+        await db.query("update studio.users set salt=$1,verifier=$2,must_change=true where login='admin'", [
+          salt,
+          verifier,
+        ])
+        await db.query(
+          "insert into studio.audit(actor,action,entity) values('setup','initial_setup','account')",
+        )
+      }
+    }
+    const historyDb = await connect('ciritas_migration_lab')
+    try {
+      const {
+        rows: [numbers],
+      } = await historyDb.query('select last_number,last_letter from sales.numbering')
+      if (!numbers) throw Error('Missing order counters')
+      const defaults = {
+        NumberRecordsPerPage: '30',
+        ContactEmail: 'support@ciritas.ru',
+        LastOrderNumber: numbers.last_number,
+        DealersEditPageAccess: '5,6,7,8,9,10,11,12,13',
+        DealersOrderTime: '20',
+        LastLetterNum: numbers.last_letter,
+      }
+      for (const [name, value] of Object.entries(defaults))
+        await db.query(
+          'insert into site.settings(name,value) select $1,$2 where not exists(select from site.settings where name=$1)',
+          [name, value],
+        )
+    } finally {
+      await historyDb.end()
     }
     await sql('views.sql')
     await sql('grants.sql')

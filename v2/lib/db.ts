@@ -1,3 +1,4 @@
+import { previewDatabase } from './preview'
 import { readFileSync } from 'node:fs'
 import { cache } from 'react'
 import { Pool } from 'pg'
@@ -45,8 +46,7 @@ type Pages = {
 const shared = globalThis as typeof globalThis & { previewDB?: Pool }
 export function db() {
   return (shared.previewDB ??= new Pool({
-    host: '127.0.0.1',
-    port: 18157,
+    ...previewDatabase,
     database: 'ciritas_studio',
     user: 'studio_web',
     options: '-c search_path=front',

@@ -278,7 +278,7 @@ export async function CheckSystem({ user }: Context) {
           classes="site-check-name site-check-status site-check-sort site-check-actions"
         >
           {[...targets, {} as Row].map((r, i) => {
-            const form = 'site-' + i
+            const form = 'site-' + (r.legacy_id || 'add')
             return (
               <tr key={form}>
                 <td className="site-check-name">

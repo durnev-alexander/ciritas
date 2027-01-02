@@ -1,3 +1,4 @@
+import { settings } from './settings'
 import {
   Form,
   Input,
@@ -5,7 +6,7 @@ import {
   Link,
   Table,
   Head,
-  Badge,
+  Activity,
   Sort,
   Position,
   RowActions,
@@ -66,9 +67,13 @@ export async function News({ user }: Context) {
               <td className="news-date">{r.day}</td>
               <td className="news-title">{r.title}</td>
               <td className="news-status">
-                <span className={'badge ' + (r.is_published ? 'on' : 'off')}>
-                  {r.is_published ? 'Опубликована' : 'Скрыта'}
-                </span>
+                <Activity
+                  user={user}
+                  row={r}
+                  kind="news"
+                  label="Публикация"
+                  labels={['Опубликована', 'Скрыта']}
+                />
               </td>
               <td className="news-actions">
                 <div className="actions">
@@ -110,8 +115,7 @@ export async function NewsEdit({ id, user }: Context) {
               />
             </div>
             <label className="news-publish-field">
-              <input type="checkbox" name="is_publish" defaultChecked={r.is_published ?? true} />{' '}
-              Опубликовать
+              <input type="checkbox" name="is_publish" defaultChecked={r.is_published ?? true} /> Опубликовать
             </label>
           </div>
           <Input label="Заголовок" full name="title" required max={127} value={r.title} />
@@ -159,7 +163,7 @@ export async function Faq({ topic, user }: Context) {
           classes="faq-topic-title faq-topic-active faq-topic-sort faq-topic-actions"
         >
           {[...groups, {} as Row].map((r, i) => {
-            const form = 'topic-' + i
+            const form = 'topic-' + (r.legacy_id || 'add')
             return (
               <tr key={form} data-title={r.title} data-filter={r.title}>
                 <td className="faq-topic-title">
@@ -174,13 +178,11 @@ export async function Faq({ topic, user }: Context) {
                   />
                 </td>
                 <td className="faq-topic-active">
-                  <input
-                    type="checkbox"
-                    form={form}
-                    aria-label="Активна"
-                    name="active"
-                    defaultChecked={r.is_active ?? true}
-                  />
+                  {r.legacy_id ? (
+                    <Activity user={user} row={r} kind="topic" label="Активна" />
+                  ) : (
+                    <input type="checkbox" form={form} aria-label="Активна" name="active" defaultChecked />
+                  )}
                 </td>
                 <td className="faq-topic-sort">
                   <Position form={form} index={i} count={groups.length} style="faq-topic-position" />
@@ -237,7 +239,7 @@ export async function Faq({ topic, user }: Context) {
                 <strong>{r.question}</strong>
               </td>
               <td className="faq-active">
-                <Badge on={r.is_active} labels={['Активно', 'Скрыто']} />
+                <Activity user={user} row={r} kind="faq" label="Активность" labels={['Активно', 'Скрыто']} />
               </td>
               <td className="faq-sort">
                 <Form user={user} row={r} kind="faq" style="actions">
@@ -386,51 +388,111 @@ export async function PageEdit({ id, user }: Context) {
   )
 }
 
-export async function Settings({ user }: Context) {
-  const labels: Record<string, string> = {
-    FooterCopyright: 'Копирайт',
-    FooterEmail: 'EMail',
-    FooterPhone: 'Телефон',
-    FooterPostalAddress: 'Почтовый адрес',
-  }
-  const rows = await list(
-    'select *,xmin::text rev from site.settings where name=any($1) order by array_position($1::text[],name::text),legacy_id',
-    [Object.keys(labels)],
+function Account({ user }: Pick<Context, 'user'>) {
+  return (
+    <div className="card settings-card" id="account">
+      <h2>Учётная запись администратора</h2>
+      <p className="help">
+        {user.mustChange
+          ? 'Первый вход. Задайте новое имя и пароль, чтобы открыть остальные разделы.'
+          : 'Чтобы изменить только имя, оставьте оба поля нового пароля пустыми.'}{' '}
+        После сохранения все сеансы этой учётной записи завершатся.
+      </p>
+      <Form user={user} kind="account" action="settings.php">
+        <div className="form-grid">
+          <label className="field">
+            <span className="label">
+              {user.mustChange ? 'Новое имя администратора' : 'Имя администратора'}
+            </span>
+            <input
+              className="input"
+              name="login"
+              required
+              maxLength={80}
+              autoComplete="username"
+              defaultValue={user.mustChange ? '' : user.login}
+              spellCheck={false}
+            />
+          </label>
+          <label className="field">
+            <span className="label">Текущий пароль</span>
+            <input
+              className="input"
+              name="current_password"
+              type="password"
+              required
+              maxLength={256}
+              autoComplete="current-password"
+            />
+          </label>
+          <label className="field">
+            <span className="label">Новый пароль</span>
+            <input
+              className="input"
+              name="new_password"
+              type="password"
+              required={user.mustChange}
+              minLength={12}
+              maxLength={256}
+              autoComplete="new-password"
+              placeholder="От 12 символов"
+            />
+          </label>
+          <label className="field">
+            <span className="label">Повторите новый пароль</span>
+            <input
+              className="input"
+              name="confirm_password"
+              type="password"
+              required={user.mustChange}
+              maxLength={256}
+              autoComplete="new-password"
+            />
+          </label>
+        </div>
+        <div className="actions">
+          <button className="btn primary">Сохранить и войти заново</button>
+        </div>
+      </Form>
+    </div>
   )
-  const [n] = await list('select last_id,last_number,last_letter from sales.numbering', [], true)
+}
+export async function Settings({ user }: Context) {
+  if (user.mustChange) return <Account user={user} />
+  const rows = await list(
+    'select distinct on(name) name,value,xmin::text rev from site.settings where name=any($1) order by name,legacy_id',
+    [[...Object.keys(settings.general), ...Object.keys(settings.footer)]],
+  )
+  const [n] = await list('select last_id from sales.numbering', [], true)
   return (
     <>
-      {n && (
-        <div className="card settings-card">
-          <h2>Общие настройки</h2>
-          <div className="grid">
-            {[
-              ['ID заказа', n.last_id],
-              ['Номер заказа', n.last_number],
-              ['Номер письма', n.last_letter],
-            ].map(([label, value]) => (
-              <label className="field" key={label}>
-                <span className="label">{label}</span>
-                <input className="input" readOnly value={value ?? ''} />
-              </label>
-            ))}
-          </div>
-          <p className="help">Счётчики заказов доступны только для чтения.</p>
+      <Account user={user} />
+      {(['general', 'footer'] as const).map((group) => (
+        <div className="card settings-card" key={group} id={group}>
+          <h2>{group === 'general' ? 'Общие настройки' : 'Настройки футера'}</h2>
+          <Form user={user} kind={group}>
+            <div className="grid">
+              {Object.entries(settings[group]).map(([name, label]) => {
+                const row = rows.find((r) => r.name === name)
+                if (!row) return null
+                return (
+                  <div key={name}>
+                    <input type="hidden" name={'rev_' + name} value={row.rev} />
+                    <input type="hidden" name={'before_' + name} value={row.value ?? ''} />
+                    <Input label={label} name={name} value={row.value} />
+                  </div>
+                )
+              })}
+            </div>
+            <div className="actions">
+              <button className="btn primary">Сохранить</button>
+              {group === 'general' && n && (
+                <span className="help">Последний ID заказа — {n.last_id}. Архив заказов не изменяется.</span>
+              )}
+            </div>
+          </Form>
         </div>
-      )}
-      <div className="card settings-card">
-        <h2>Настройки футера</h2>
-        <div className="grid">
-          {rows.map((r) => (
-            <Form user={user} kind="setting" row={r} key={r.legacy_id}>
-              <Input label={labels[r.name]} name="value" value={r.value} full />
-              <div className="actions">
-                <button className="btn primary">Сохранить</button>
-              </div>
-            </Form>
-          ))}
-        </div>
-      </div>
+      ))}
     </>
   )
 }

@@ -65,6 +65,57 @@
 .settings-card form {
   min-width: 0;
 }
+#account .help {
+  margin: 0 0 18px;
+}
+.activity-form {
+  margin: 0;
+}
+.activity-form .activity-badge {
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+.activity-form .activity-badge:hover {
+  outline: 1px solid currentColor;
+}
+.table tr:has([aria-busy='true']) :is(.sort-btn, .activity-form, .actions button) {
+  pointer-events: none;
+  opacity: 0.65;
+}
+button.asset-shot-preview {
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+}
+html:has(.admin-shot-viewer[open]) {
+  overflow: hidden;
+}
+.admin-shot-viewer {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  border: 0;
+  padding: 0;
+  max-width: none;
+  max-height: none;
+  background: transparent;
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgb(0 0 0 / 45%);
+  cursor: pointer;
+}
+.admin-shot-viewer::backdrop {
+  background: rgb(0 0 0 / 78%);
+  cursor: pointer;
+}
+.admin-shot-viewer-image {
+  display: block;
+  max-width: calc(100vw - 56px);
+  max-height: calc(100dvh - 56px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
 .seo-heading {
   padding-top: 18px;
   margin-top: 8px;

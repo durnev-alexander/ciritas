@@ -1,3 +1,4 @@
+import { previewOrigin, remotePreview } from './preview'
 import { NextRequest, NextResponse } from 'next/server'
 import { createHash, randomBytes } from 'node:crypto'
 import { db, idOf } from '@/lib/db'
@@ -27,13 +28,13 @@ export async function getCart(req: NextRequest) {
   if (key) return summary(key)
   const created = randomBytes(32).toString('hex')
   const res = await summary(created)
-  res.cookies.set(cookie, created, { httpOnly: true, sameSite: 'lax', path: '/' })
+  res.cookies.set(cookie, created, { httpOnly: true, secure: remotePreview, sameSite: 'lax', path: '/' })
   return res
 }
 export async function changeCart(req: NextRequest) {
   const key = current(req)
   const fail = (status: number) => NextResponse.json({ ok: false }, { status })
-  if (!key || req.headers.get('origin') !== 'http://127.0.0.1:18156') return fail(403)
+  if (!key || req.headers.get('origin') !== previewOrigin) return fail(403)
   if (!req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) return fail(415)
   if (Number(req.headers.get('content-length') ?? Infinity) > 2048) return fail(413)
   const body = new URLSearchParams(await req.text())

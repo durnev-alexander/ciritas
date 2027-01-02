@@ -1,3 +1,4 @@
+import { previewOrigin, previewHost, remotePreview } from './lib/preview'
 import { NextRequest, NextResponse } from 'next/server'
 import { readFile } from 'node:fs/promises'
 import { getCart, changeCart } from './lib/cart-api'
@@ -17,12 +18,10 @@ export async function proxy(request: NextRequest) {
   const www = host === 'www.ciritas.ru'
   const publicHost = www || host === 'ciritas.ru'
   const http = request.headers.get('x-forwarded-proto') === 'http'
-  if (host !== '127.0.0.1:18156' && !publicHost) return new NextResponse(null, { status: 421 })
+  if (host !== previewHost && (remotePreview || !publicHost)) return new NextResponse(null, { status: 421 })
   if (path === '/admin' || path === '/admin/')
     return NextResponse.redirect(
-      (publicHost ? 'https://www.ciritas.ru' : 'http://127.0.0.1:18156') +
-        '/admin-modern/login.php' +
-        url.search,
+      (publicHost ? 'https://www.ciritas.ru' : previewOrigin) + '/admin-modern/login.php' + url.search,
       302,
     )
   if (
@@ -62,7 +61,7 @@ export async function proxy(request: NextRequest) {
     }
   }
   if (path === '/index.php' || (publicHost && (!www || http))) {
-    const target = publicHost ? 'https://www.ciritas.ru' : 'http://127.0.0.1:18156'
+    const target = publicHost ? 'https://www.ciritas.ru' : previewOrigin
     return NextResponse.redirect(target + (path === '/index.php' ? '/' : path) + url.search, 301)
   }
   if (path === '/cart.php' && request.method === 'POST') return changeCart(request)

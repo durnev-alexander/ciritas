@@ -1,3 +1,4 @@
+import { settings } from './settings'
 import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import type { Session } from './session'
@@ -41,7 +42,7 @@ const actions: Record<string, string[]> = {
   'faq-edit.php': ['faq'],
   'pages.php': ['page'],
   'page-edit.php': ['page'],
-  'settings.php': ['setting'],
+  'settings.php': ['general', 'footer'],
   'system-check.php': ['site'],
   'order-view.php': ['note'],
 }
@@ -101,6 +102,7 @@ export async function mutate(
   screen: string,
   form: FormData,
   params: URLSearchParams,
+  revisions: Record<string, string>,
 ) {
   const val = (key: string, limit = 500000) => {
     const value = String(form.get(key) ?? '').replace(/\r\n/g, '\n')
@@ -123,6 +125,55 @@ export async function mutate(
       kind,
       id,
     ])
+  }
+  if (kind === 'general' || kind === 'footer') {
+    check(session.role === 'admin' && screen === 'settings.php' && action === 'save', 'Доступ ограничен', 403)
+    for (const name of Object.keys(settings[kind])) {
+      if (!form.has(name)) continue
+      const value = val(name, 255).trim()
+      check(form.has('before_' + name) && form.has('rev_' + name))
+      if (value === val('before_' + name).trim()) continue
+      const {
+        rows: [r],
+      } = await db.query(
+        'select legacy_id,value,xmin::text rev from site.settings where name=$1 order by legacy_id limit 1 for update',
+        [name],
+      )
+      check(r, stale, 409)
+      if (value === r.value) {
+        revisions[name] = r.rev
+        continue
+      }
+      check(r.rev === val('rev_' + name), stale, 409)
+      if (name === 'ContactEmail' || (name === 'FooterEmail' && value))
+        check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'Укажите корректный адрес электронной почты.')
+      if (name === 'DealersEditPageAccess' && value)
+        check(/^\d+(?:\s*,\s*\d+)*$/.test(value), 'Укажите номера страниц через запятую.')
+      if (['LastOrderNumber', 'LastLetterNum', 'DealersOrderTime', 'NumberRecordsPerPage'].includes(name)) {
+        check(/^\d{1,9}$/.test(value), name + ' — укажите целое неотрицательное число.')
+        if (name === 'NumberRecordsPerPage')
+          check(Number(value) > 0, 'Количество записей должно быть больше нуля.')
+        if (name === 'LastOrderNumber' || name === 'LastLetterNum') {
+          const { connection } = await import('./session')
+          const {
+            rows: [floor],
+          } = await connection('studio_history').query('select last_number,last_letter from sales.numbering')
+          check(
+            floor &&
+              BigInt(value) >= BigInt(name === 'LastOrderNumber' ? floor.last_number : floor.last_letter),
+            'Номер не может быть меньше последнего номера в архиве.',
+          )
+        }
+      }
+      id = r.legacy_id
+      const result = await db.query(
+        'update site.settings set value=$1 where legacy_id=$2 returning xmin::text rev',
+        [value, id],
+      )
+      revisions[name] = result.rows[0].rev
+      await audit()
+    }
+    return 'settings.php#' + kind
   }
   if (kind === 'note') {
     check(session.role === 'admin' && id && action === 'save')
@@ -167,9 +218,7 @@ export async function mutate(
   let values: number[] = []
   if (assetTypes.includes(kind)) {
     parent = numeric(val('product_id'))
-    check(
-      parent > 0 && (screen === 'product-text-section-action.php' || parent === Number(params.get('id'))),
-    )
+    check(parent > 0 && (screen === 'product-text-section-action.php' || parent === Number(params.get('id'))))
     const field = kind === 'section' ? 'product_id' : 'soft_product_id'
     check(!old || Number(old[field]) === parent)
     partition = ' where ' + field + '=$1'
@@ -183,7 +232,9 @@ export async function mutate(
   if (screen === 'faq.php' || screen === 'faq-edit.php')
     dest = 'faq.php?topic=' + numeric(val('topic_filter') || '0')
   if (screen === 'group-edit.php' && kind === 'product') {
-    check((action === 'up' || action === 'down') && Number(old?.soft_group_id) === Number(params.get('id')))
+    check(
+      ['up', 'down', 'active'].includes(action) && Number(old?.soft_group_id) === Number(params.get('id')),
+    )
     partition = ' where soft_group_id=$1'
     values = [Number(params.get('id'))]
     dest = 'group-edit.php?id=' + values[0]
@@ -196,7 +247,13 @@ export async function mutate(
     )
   }
   if (kind === 'home') dest = 'products.php#home-products'
-  if (action === 'delete') {
+  if (action === 'active') {
+    check(id && (assetTypes.includes(kind) || ['topic', 'product', 'group', 'news', 'faq'].includes(kind)))
+    const field = kind === 'news' ? 'is_published' : 'is_active'
+    const value = val('active')
+    check(['0', '1', ''].includes(value))
+    await db.query(`update ${table} set ${field}=$1 where legacy_id=$2`, [value === '1', id])
+  } else if (action === 'delete') {
     check(
       id && kind !== 'setting' && (kind === 'home' || session.role === 'admin'),
       'Недостаточно прав для удаления.',
@@ -251,7 +308,7 @@ export async function mutate(
     await saveOrder(ids)
   } else {
     check(action === 'save')
-    const active = form.has('active')
+    const active = old && (assetTypes.includes(kind) || kind === 'topic') ? old.is_active : form.has('active')
     const data: Fields = {}
     if (
       (!id && !['page', 'setting', 'news'].includes(kind)) ||
@@ -378,17 +435,8 @@ export async function mutate(
         break
       }
       case 'setting': {
-        check(
-          old &&
-            ((session.role === 'admin' &&
-              screen === 'settings.php' &&
-              ['FooterCopyright', 'FooterEmail', 'FooterPostalAddress', 'FooterPhone'].includes(
-                old.name,
-              )) ||
-              (screen === 'news.php' && old.name === 'HomeNewsCount')),
-        )
-        data.value =
-          old.name === 'HomeNewsCount' ? String(numeric(required('value'), 50)) : val('value', 255)
+        check(old && screen === 'news.php' && old.name === 'HomeNewsCount')
+        data.value = String(numeric(required('value'), 50))
         break
       }
       case 'site': {

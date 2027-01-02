@@ -3,6 +3,8 @@ import { chromium } from 'playwright-core'
 import { readFileSync, existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
+import pg from 'pg'
+import { passwordRecord } from '../studio/password.mjs'
 import { load } from 'cheerio'
 const base = 'http://127.0.0.1:18156'
 const dir = '/admin-modern/'
@@ -33,7 +35,7 @@ const go = async (path) => {
   assert.equal(res.status(), 200, path)
   await p.locator('.admin-page-head h1').waitFor()
 }
-const form = (kind) => p.locator('form:has(input[name=kind][value="' + kind + '"])')
+const form = (kind) => p.locator('form:not(.activity-form):has(input[name=kind][value="' + kind + '"])')
 async function fields(locator) {
   return locator.evaluate((el) =>
     Object.fromEntries([...new FormData(el)].filter(([, v]) => typeof v === 'string')),
@@ -68,13 +70,17 @@ async function nav(button) {
   await response.finished()
   await p.waitForLoadState()
 }
-async function login(user) {
+async function login(
+  user,
+  password = readFileSync('.local/editor-password', 'utf8').trim(),
+  target = 'products.php',
+) {
   await p.goto('/admin')
   assert.equal(p.url(), base + dir + 'login.php')
   await p.fill('[name=user]', user)
-  await p.fill('[name=pass]', readFileSync('.local/' + user + '-password', 'utf8').trim())
+  await p.fill('[name=pass]', password)
   await nav(p.locator('.login-submit'))
-  assert.equal(p.url(), base + dir + 'products.php')
+  assert.equal(p.url(), base + dir + target)
   const session = (await ctx.cookies()).find((c) => c.name === 'ciritas_studio')
   assert.ok(
     session.httpOnly && session.secure && session.sameSite === 'Strict' && session.path === '/admin-modern',
@@ -239,15 +245,66 @@ async function catalog() {
       buffer: readFileSync('public/favicon-16x16.png'),
     }
     await submit(assets, { ...(await fields(form('shot'))), title: tag, shot: image }, 303, true)
-    const view = await html(path)
+    let view = await html(path)
     assert.equal(JSON.parse(view('script[type="application/ld+json"]').text()).offers[0].price, '25.05')
     assert.match(view('#product-extra').text(), /Дополнение/)
     assert.ok((await (await req.get(view('.download-list a').attr('href'))).body()).equals(file.buffer))
     assert.ok((await (await req.get(view('.product-shot img').attr('src'))).body()).equals(image.buffer))
+    await go(assets)
+    const shot = p.locator('#shot tbody tr').first()
+    const viewer = shot.locator('dialog.admin-shot-viewer')
+    const open = shot.locator('.asset-shot-preview')
+    const picker = shot.locator('[name=shot]')
+    const oldShot = await fields(form('shot').first())
+    assert.equal(await p.locator('#shot input[type=file]').count(), 2)
+    for (const close of [
+      () => viewer.locator('img').click(),
+      () => p.mouse.click(5, 5),
+      () => p.keyboard.press('Escape'),
+    ]) {
+      await open.click()
+      await viewer.waitFor()
+      assert.equal(
+        await viewer.evaluate((el) => getComputedStyle(el, '::backdrop').backgroundColor),
+        'rgba(0, 0, 0, 0.78)',
+      )
+      await close()
+      await viewer.waitFor({ state: 'hidden' })
+      assert.equal(p.url(), base + dir + assets)
+    }
+    const replacement = {
+      ...image,
+      name: 'replacement.png',
+      buffer: readFileSync('public/favicon-32x32.png'),
+    }
+    await picker.setInputFiles(replacement)
+    const toggle = shot.locator('.activity-form [name=active]')
+    for (const on of [false, true]) {
+      await toggle.click()
+      await shot.locator('.activity-form [name=active]' + (on ? ':checked' : ':not(:checked)')).waitFor()
+      assert.equal(await picker.evaluate((el) => el.files[0].name), replacement.name)
+      const live = await html(path)
+      assert.equal(live('.product-shot img').length, Number(on))
+      if (on) assert.equal(live('.product-shot img').attr('src'), view('.product-shot img').attr('src'))
+    }
+    await nav(shot.locator('button[value=save]'))
+    const changedShot = await fields(form('shot').first())
+    assert.equal(changedShot.id, oldShot.id)
+    assert.equal(changedShot.title, oldShot.title)
+    assert.equal(await toggle.isChecked(), true)
+    view = await html(path)
+    for (const url of [
+      view('.product-shot img').attr('src'),
+      new URL(await open.locator('img').getAttribute('src'), base + dir).href,
+    ]) {
+      assert.ok((await (await req.get(url)).body()).equals(replacement.buffer))
+    }
+    console.log('Modal, three close methods, immediate activity, replacement with stable ID OK')
     await submit(assets, { ...license, position: '1', title: tag, price: '30' })
     await go(assets)
     assert.equal(Number(await p.locator('#license [name=price]').first().inputValue()), 30)
-    await nav(p.locator('#license tbody tr').nth(1).locator('button[value=up]'))
+    await p.locator('#license tbody tr').nth(1).locator('button[value=up]').click()
+    await p.waitForFunction(() => Number(document.querySelector('#license [name=price]').value) === 25.05)
     const offers = JSON.parse((await html(path))('script[type="application/ld+json"]').text()).offers
     assert.deepEqual(
       offers.map((l) => l.price),
@@ -258,11 +315,7 @@ async function catalog() {
     await submit(edit, { ...hidden, action: 'delete' }, 409)
     delete hidden.active
     await submit(edit, hidden)
-    for (const target of [
-      path,
-      view('.download-list a').attr('href'),
-      view('.product-shot img').attr('src'),
-    ])
+    for (const target of [path, view('.download-list a').attr('href'), view('.product-shot img').attr('src')])
       assert.equal((await req.get(target)).status(), 404)
     console.log('Resources, price, file bytes and section OK')
   } finally {
@@ -333,8 +386,110 @@ async function publications() {
     console.log(kind, 'OK')
   }
 }
+const owner = new pg.Client({
+  host: '127.0.0.1',
+  port: 18157,
+  user: 'preview_owner',
+  database: 'ciritas_studio',
+  password: readFileSync('.local/pg-password', 'utf8').trim(),
+})
+const initialUser = 'test-' + randomUUID(),
+  changedUser = 'test-' + randomUUID()
+async function accountTest() {
+  const first = randomUUID(),
+    next = randomUUID()
+  const { salt, verifier } = await passwordRecord(first)
+  await owner.query(
+    "insert into studio.users(login,role,must_change,salt,verifier) values($1,'admin',true,$2,$3)",
+    [initialUser, salt, verifier],
+  )
+  await login(initialUser, first, 'settings.php')
+  assert.equal(await p.locator('.settings-card').count(), 1)
+  const account = await fields(form('account'))
+  const redirect = await req.get(dir + 'products.php', { maxRedirects: 0 })
+  assert.equal(new URL(redirect.headers().location, base).href, base + dir + 'settings.php')
+  await submit('settings.php', { ...account, kind: 'general' }, 403)
+  const update = { ...account, current_password: first, new_password: next, confirm_password: next }
+  await submit('settings.php', update, 400)
+  await submit(
+    'settings.php',
+    { ...update, login: changedUser, new_password: first, confirm_password: first },
+    400,
+  )
+  for (const [name, value] of Object.entries({ ...update, login: changedUser }))
+    if (!['_csrf', 'id', 'rev', 'kind'].includes(name))
+      await form('account')
+        .locator('[name="' + name + '"]')
+        .fill(value)
+  await nav(form('account').locator('button.primary'))
+  assert.equal(p.url(), base + dir + 'login.php?changed=1')
+  assert.equal((await req.get(dir + 'orders.php', { maxRedirects: 0 })).status(), 302)
+  await login(changedUser, next)
+  console.log('Mandatory change, session invalidation and fresh login OK')
+}
+async function settingsTest() {
+  await go('settings.php')
+  assert.deepEqual(
+    await p
+      .locator('.settings-card')
+      .evaluateAll((nodes) => nodes.map((n) => [n.id, n.querySelectorAll('button.primary').length])),
+    [
+      ['account', 1],
+      ['general', 1],
+      ['footer', 1],
+    ],
+  )
+  for (const [kind, key, untouched] of [
+    ['general', 'NumberRecordsPerPage', 'LastOrderNumber'],
+    ['footer', 'FooterPostalAddress', 'FooterPhone'],
+  ]) {
+    const f = form(kind),
+      initial = await fields(f)
+    const value = kind === 'general' ? String(Number(initial[key]) === 31 ? 32 : 31) : tag
+    const revision = async () =>
+      (
+        await owner.query(
+          'select value,xmin::text as rev from site.settings where name=$1 order by legacy_id limit 1',
+          [key],
+        )
+      ).rows[0]
+    const save = async (v) => {
+      await f.locator('[name="' + key + '"]').fill(v)
+      const [r] = await Promise.all([
+        p.waitForResponse((r) => r.request().method() === 'POST'),
+        f.locator('button.primary').click(),
+      ])
+      assert.equal(r.status(), 200)
+      assert.deepEqual(Object.keys((await r.json()).revisions), [key])
+      await f.locator('xpath=self::*[@aria-busy="false"]').waitFor()
+      assert.equal((await revision()).value, v)
+    }
+    try {
+      await save(value)
+      await submit('settings.php', { ...initial, [key]: kind === 'general' ? '333' : 'stale' }, 409)
+      await save(initial[key])
+      const [r] = await Promise.all([
+        p.waitForResponse((r) => r.request().method() === 'POST'),
+        f.locator('button.primary').click(),
+      ])
+      assert.deepEqual((await r.json()).revisions, {})
+      await go('settings.php')
+      assert.equal((await fields(form(kind)))['rev_' + untouched], initial['rev_' + untouched])
+    } finally {
+      await owner.query('update site.settings set value=$1 where name=$2 and value=$3', [
+        initial[key],
+        key,
+        value,
+      ])
+    }
+  }
+  console.log('One save per subsection, only dirty fields, stale update and repeat save OK')
+  await go('products.php')
+}
 try {
-  await login('admin')
+  await owner.connect()
+  await accountTest()
+  await settingsTest()
   assert.ok((await p.locator('#productsTable tbody tr').count()) >= 8)
   await p.fill('#productSearch', 'СППР Выбор')
   await p.waitForFunction(
@@ -409,4 +564,10 @@ try {
   console.log('Admin Chrome OK. Roles, CSRF, session, logout, filters, appearance')
 } finally {
   await browser.close()
+  try {
+    await owner.query('delete from studio.sessions where login=any($1)', [[initialUser, changedUser]])
+    await owner.query('delete from studio.users where login=any($1)', [[initialUser, changedUser]])
+  } finally {
+    await owner.end()
+  }
 }

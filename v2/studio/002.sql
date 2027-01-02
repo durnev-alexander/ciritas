@@ -2,6 +2,7 @@ create schema studio;
 create schema front;
 create table studio.users (
   login text primary key, salt text not null, verifier text not null,
+  must_change boolean not null default false,
   role text not null check(role in ('admin','editor')), enabled boolean not null default true
 );
 create table studio.sessions (

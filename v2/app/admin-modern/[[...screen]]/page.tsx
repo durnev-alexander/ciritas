@@ -1,3 +1,4 @@
+import { previewHost } from '@/lib/preview'
 import { headers, cookies } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { identify, cookie, restricted } from '@/studio/session'
@@ -52,7 +53,7 @@ function Logos({ login = false }) {
     </>
   )
 }
-function Login({ csrf, error }: { csrf: string; error: string }) {
+function Login({ csrf, error, changed }: { csrf: string; error: string; changed: boolean }) {
   return (
     <div className="login-wrap">
       <title>Вход — ЦИРИТАС</title>
@@ -61,11 +62,14 @@ function Login({ csrf, error }: { csrf: string; error: string }) {
           <Logos login />
         </div>
         <p className="muted login-subtitle">Вход в административную панель</p>
+        {changed && !error && <p role="status">Данные сохранены. Войдите с новым именем или паролем.</p>}
         {error && (
           <div role="alert" className="flash">
-            {error === 'slow'
-              ? 'Слишком много попыток. Повторите вход через 5 минут.'
-              : 'Неверное имя пользователя или пароль.'}
+            {error === 'start'
+              ? 'Для первого входа откройте админку через файл запуска на вашем компьютере.'
+              : error === 'slow'
+                ? 'Слишком много попыток. Повторите вход через 5 минут.'
+                : 'Неверное имя пользователя или пароль.'}
           </div>
         )}
         <form method="post" className="login-form">
@@ -115,7 +119,7 @@ type Props = {
 export default async function Panel({ params, searchParams }: Props) {
   const h = await headers(),
     path = h.get('x-ciritas-panel')
-  if (!path || path !== (await params).screen?.join('/') || h.get('host') !== '127.0.0.1:18156') notFound()
+  if (!path || path !== (await params).screen?.join('/') || h.get('host') !== previewHost) notFound()
   const query = await searchParams
   const get = (key: string) => (typeof query[key] === 'string' ? query[key] : '')
   const number = (key: string) => {
@@ -123,10 +127,13 @@ export default async function Panel({ params, searchParams }: Props) {
     if (!/^\d{1,10}$/.test(value)) notFound()
     return Number(value)
   }
-  if (path === 'login.php') return <Login csrf={h.get('x-login-form') || ''} error={get('error')} />
+  if (path === 'login.php')
+    return <Login csrf={h.get('x-login-form') || ''} error={get('error')} changed={get('changed') === '1'} />
   const user = await identify((await cookies()).get(cookie)?.value)
   if (!user) redirect('/admin-modern/login.php')
   if (user.role !== 'admin' && restricted.includes(path)) notFound()
+  if (user.mustChange && !['settings.php', 'logout.php'].includes(path))
+    redirect('/admin-modern/settings.php')
   if (path === 'logout.php')
     return (
       <div className="login-wrap">
@@ -170,7 +177,9 @@ export default async function Panel({ params, searchParams }: Props) {
         </a>
         <nav className="admin-nav">
           {Object.entries(menu).map(([k, label]) =>
-            user.role === 'admin' || !restricted.includes(k + '.php') ? (
+            (
+              user.mustChange ? k === 'settings' : user.role === 'admin' || !restricted.includes(k + '.php')
+            ) ? (
               <a
                 className={'admin-nav-link' + (active === k ? ' active' : '')}
                 aria-current={active === k ? 'page' : undefined}

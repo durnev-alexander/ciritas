@@ -2,7 +2,7 @@ import { described, orderedProducts } from './write'
 import { Editor } from './editor'
 import { notFound } from 'next/navigation'
 import { Rich, clean } from '@/lib/content'
-import { Filter, Remove, SectionDialog, Picker } from './controls'
+import { Filter, Remove, SectionDialog, Picker, ShotViewer } from './controls'
 import {
   Form,
   RowActions,
@@ -16,7 +16,7 @@ import {
   Link,
   Table,
   Head,
-  Badge,
+  Activity,
   Sort,
   list,
   record,
@@ -68,7 +68,7 @@ export async function Products({ user }: Context) {
               </td>
               <td>{r.group_name}</td>
               <td>
-                <Badge on={r.is_active} />
+                <Activity user={user} kind="product" row={r} labels={['Активен', 'Скрыт']} />
               </td>
               <td>
                 <span className={'badge ' + (r.order_allowed ? 'on' : 'off')}>
@@ -173,11 +173,7 @@ export async function ProductEdit({ id, user }: Context) {
           <Input type="number" name="orderIndex" label="Порядок" value={p.sort_order ?? 0} />
           <div className="field">
             <Check checked={p.is_active} label="Активен на сайте" />
-            <Check
-              name="orderAllow"
-              checked={p.order_allowed ?? false}
-              label="Разрешить оформление заказа"
-            />
+            <Check name="orderAllow" checked={p.order_allowed ?? false} label="Разрешить оформление заказа" />
           </div>
           <Html label="Краткое описание (HTML)" name="shortDescr" body={p.short_descr} />
           <Text label="Описание цены" name="priceDescr" value={p.price_descr} limit={250} />
@@ -267,7 +263,7 @@ export async function Groups({ user }: Context) {
             <td>{r.description}</td>
             <td>{r.products}</td>
             <td>
-              <Badge on={r.is_active} labels={['Активна', 'Скрыта']} />
+              <Activity user={user} kind="group" row={r} label="Активна" labels={['Активна', 'Скрыта']} />
             </td>
             <td>
               <Form user={user} row={r} kind="group" style="actions">
@@ -332,7 +328,13 @@ export async function GroupEdit({ user, id }: Context) {
                   <b>{r.name}</b>
                 </td>
                 <td className="group-product-status">
-                  <Badge on={r.is_active} labels={['Активна', 'Скрыта']} />
+                  <Activity
+                    user={user}
+                    kind="product"
+                    row={r}
+                    label="Активна"
+                    labels={['Активна', 'Скрыта']}
+                  />
                 </td>
                 <td className="group-product-sort">
                   <Form user={user} row={r} kind="product" style="actions">
@@ -449,11 +451,7 @@ export async function Assets({ user, id }: Context) {
                         {!preview && exists && (
                           <div className="asset-shot-preview empty">Нет изображения</div>
                         )}
-                        {preview && (
-                          <a className="asset-shot-preview" href={preview} target="_blank" rel="noopener">
-                            <img src={preview} alt={r.name} />
-                          </a>
-                        )}
+                        {preview && <ShotViewer src={preview} alt={r.name || ''} />}
                         <Picker form={form} path="" shot existing={exists} />
                       </td>
                       <td className="asset-shot-description">
@@ -525,13 +523,11 @@ export async function Assets({ user, id }: Context) {
                     </>
                   )}
                   <td className={prefix + '-active'}>
-                    <input
-                      type="checkbox"
-                      form={form}
-                      aria-label="Активен"
-                      name="active"
-                      defaultChecked={r.is_active ?? true}
-                    />
+                    {exists ? (
+                      <Activity user={user} kind={kind} row={r} product={id} />
+                    ) : (
+                      <input type="checkbox" form={form} aria-label="Активен" name="active" defaultChecked />
+                    )}
                   </td>
                   <td className={prefix + '-sort'}>
                     <Position form={form} index={i} count={rows.length} style={prefix + '-position'} />

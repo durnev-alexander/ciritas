@@ -3,7 +3,7 @@ import type { QueryResultRow } from 'pg'
 import { notFound } from 'next/navigation'
 import { clean } from '@/lib/content'
 import { connection, type Session } from './session'
-import { Editor, Remove, EditForm } from './controls'
+import { Editor, Remove, EditForm, ActivityControl } from './controls'
 
 export type Row = QueryResultRow
 export type Context = { user: Session; id: number; topic: number; source: string }
@@ -160,8 +160,31 @@ export function Sort({ index, count, form }: { index: number; count: number; for
     </>
   )
 }
-export function Badge({ on, labels = ['Активен', 'Скрыт'] }: { on: boolean; labels?: [string, string] }) {
-  return <span className={'badge ' + (on ? 'on' : 'off')}>{on ? labels[0] : labels[1]}</span>
+export function Activity({
+  user,
+  row,
+  kind,
+  product,
+  labels,
+  label = 'Активен',
+}: {
+  user: Session
+  row: Row
+  kind: string
+  product?: number
+  labels?: [string, string]
+  label?: string
+}) {
+  return (
+    <Form user={user} kind={kind} row={row} product={product} style="activity-form">
+      <input type="hidden" name="action" value="active" />
+      <ActivityControl
+        on={kind === 'news' ? row.is_published : row.is_active}
+        label={label}
+        labels={labels}
+      />
+    </Form>
+  )
 }
 export function Link({
   href,
