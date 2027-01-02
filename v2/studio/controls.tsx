@@ -2,11 +2,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 export function EditForm({
+  formId,
   action,
   style,
   upload,
   children,
 }: {
+  formId?: string
   action?: string
   style: string
   upload: boolean
@@ -16,6 +18,7 @@ export function EditForm({
   const [message, setMessage] = useState('')
   return (
     <form
+      id={formId}
       method="post"
       action={action}
       className={style}
@@ -169,7 +172,18 @@ export function Filter({
         type="search"
         aria-label={placeholder}
         placeholder={placeholder}
-        id={groups ? 'productSearch' : undefined}
+        id={
+          groups
+            ? 'productSearch'
+            : (
+                {
+                  newsTable: 'newsSearch',
+                  groupsTable: 'groupSearch',
+                  faqTopicsTable: 'faqTopicSearch',
+                  faqItemsTable: 'faqSearch',
+                } as Record<string, string>
+              )[id]
+        }
         value={q}
         onChange={(e) => set(e.target.value)}
       />
@@ -177,11 +191,17 @@ export function Filter({
   )
 }
 
-export function Remove({ disabled = false }: { disabled?: boolean }) {
+export function Remove({ disabled = false, reason }: { disabled?: boolean; reason?: string }) {
   const [open, set] = useState(false)
   return (
     <>
-      <button type="button" className="btn" disabled={disabled} onClick={() => set(true)}>
+      <button
+        type="button"
+        className="btn"
+        disabled={disabled}
+        title={disabled ? reason : undefined}
+        onClick={() => set(true)}
+      >
         Удалить
       </button>
       {open && (
@@ -215,111 +235,143 @@ export function Remove({ disabled = false }: { disabled?: boolean }) {
   )
 }
 
-export function Editor({
-  name,
-  label,
-  original,
-  safe,
+export { Editor } from './editor'
+export function TopicSelect({
+  options,
+  value,
 }: {
-  name: string
-  label: string
-  original: string
-  safe: string
+  options: { id: string; title: string }[]
+  value: number
 }) {
-  const [mode, setMode] = useState(0)
-  const [value, setValue] = useState(original)
-  const surface = useRef<HTMLDivElement>(null)
-  const [editedSource, setSource] = useState(false)
-  const tools = [
-    ['B', 'bold'],
-    ['I', 'italic'],
-    ['U', 'underline'],
-    ['Абзац', 'formatBlock', 'p'],
-    ['H2', 'formatBlock', 'h2'],
-    ['H3', 'formatBlock', 'h3'],
-    ['Список', 'insertUnorderedList'],
-    ['1.', 'insertOrderedList'],
-    ['Ссылка', 'createLink'],
-    ['Очистить', 'removeFormat'],
-  ]
-  function command(cmd: string, param?: string) {
-    if (cmd === 'createLink') {
-      const url = window.prompt('Адрес ссылки')
-      if (!url || !/^(https?:\/\/|mailto:|tel:|\/[^/]|#)/i.test(url)) return
-      param = url
-    }
-    surface.current?.focus()
-    document.execCommand(cmd, false, param)
-    if (surface.current) setValue(surface.current.innerHTML)
-  }
   return (
-    <div className="field full">
-      <div className="label">{label}</div>
-      <div className="rich-tools">
-        {['Редактор', 'HTML', 'Предпросмотр'].map((s, i) => (
-          <button
-            key={s}
-            type="button"
-            className={'btn' + (i === mode ? ' chosen' : '')}
-            onClick={() => setMode(i)}
-            disabled={i === 0 && editedSource}
-            title={i === 0 && editedSource ? 'Сохраните HTML для возврата в редактор' : s}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
-      <div hidden={mode !== 0}>
-        <div className="rich-tools">
-          {tools.map(([text, cmd, param]) => (
-            <button
-              type="button"
-              key={text}
-              className="btn"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => command(cmd, param)}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
-        <div
-          ref={surface}
-          className="textarea editor-surface"
-          contentEditable
-          suppressContentEditableWarning
-          role="textbox"
-          aria-label={label}
-          aria-multiline="true"
-          onPaste={(e) => {
-            e.preventDefault()
-            command('insertText', e.clipboardData.getData('text/plain'))
-          }}
-          onDrop={(e) => e.preventDefault()}
-          dangerouslySetInnerHTML={{ __html: safe }}
-          onInput={(e) => setValue(e.currentTarget.innerHTML)}
-        />
-      </div>
-      <textarea
-        className="textarea html-editor"
-        hidden={mode !== 1}
-        rows={10}
-        aria-label={label + ' исходный код'}
-        name={name}
-        value={value}
-        onChange={(e) => {
-          setValue(e.target.value)
-          setSource(true)
-        }}
+    <select
+      id="faqTopicFilter"
+      className="select faq-filter-topic"
+      aria-label="Тема ЧАВО"
+      value={value}
+      onChange={(e) => location.assign('faq.php?topic=' + e.target.value + '#questions')}
+    >
+      {options.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.title}
+        </option>
+      ))}
+    </select>
+  )
+}
+export function Picker({
+  form,
+  shot,
+  path,
+  existing,
+}: {
+  form: string
+  shot: boolean
+  path: string
+  existing: boolean
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [filename, choose] = useState('')
+  return (
+    <div className={'asset-file-field' + (existing ? ' replacement' : '') + (filename ? ' chosen' : '')}>
+      <input
+        className="input"
+        form={form}
+        aria-label={shot ? 'Имя изображения' : 'Имя файла'}
+        name={shot ? undefined : 'file'}
+        placeholder={shot ? 'Выберите изображение' : 'Имя файла в Uploads'}
+        key={filename}
+        defaultValue={filename || path}
+        readOnly={shot || !!filename}
       />
-      {mode === 2 && (
-        <iframe
-          title={'Предпросмотр ' + label}
-          className="editor-preview"
-          sandbox=""
-          srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{font:16px/1.5 Arial;color:#17283c;overflow-wrap:anywhere}a{pointer-events:none}</style>${value}`}
-        />
-      )}
+      <input
+        ref={input}
+        type="file"
+        className="asset-file-picker"
+        form={form}
+        tabIndex={-1}
+        name={shot ? 'shot' : 'upload'}
+        accept={shot ? 'image/png,image/jpeg,image/gif' : undefined}
+        onChange={(e) => choose(e.target.files?.[0]?.name || '')}
+      />
+      <button
+        type="button"
+        className="btn asset-file-trigger"
+        title="Выбрать файл до 8 МБ"
+        onClick={() => input.current?.click()}
+      >
+        …
+      </button>
     </div>
+  )
+}
+export function SectionDialog({
+  title,
+  form,
+  content,
+  preview,
+  editor,
+}: {
+  title: string
+  form: string
+  content: string
+  preview: ReactNode
+  editor: ReactNode
+}) {
+  const [open, set] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('.tox-dialog')) set(false)
+    }
+    document.addEventListener('keydown', escape)
+    document.body.classList.add('admin-modal-open')
+    const source = trigger.current
+    return () => {
+      document.removeEventListener('keydown', escape)
+      document.body.classList.remove('admin-modal-open')
+      source?.focus({ preventScroll: true })
+    }
+  }, [open])
+  return (
+    <>
+      <div className="section-preview">
+        {preview}
+        <button
+          ref={trigger}
+          type="button"
+          onClick={() => {
+            const owner = document.getElementById(form) as HTMLFormElement | null
+            if (owner?.reportValidity()) set(true)
+          }}
+          aria-label="Редактировать текст"
+          title="Редактировать текст"
+        />
+      </div>
+      {!open && <input type="hidden" form={form} name="content" value={content} />}
+      {open && (
+        <div className="admin-modal product-text-editor-modal">
+          <div className="admin-modal-backdrop" onClick={() => set(false)} />
+          <div
+            className="admin-modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Редактирование текста"
+          >
+            <h2>Редактирование текста{title ? ' — ' + title : ''}</h2>
+            {editor}
+            <div className="admin-modal-actions">
+              <button className="btn primary" form={form} name="action" value="save">
+                Сохранить
+              </button>
+              <button type="button" className="btn" autoFocus onClick={() => set(false)}>
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   )
 }

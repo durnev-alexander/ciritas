@@ -1,7 +1,37 @@
 import { copyFile, cp, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 await cp('../admin-modern/assets/css', 'public/admin-modern/assets/css', { recursive: true })
+// Use the 1.5 checkbox in every admin form, including the new order note.
+const buttons = 'public/admin-modern/assets/css/button-unify.css'
+await writeFile(
+  buttons,
+  (await readFile(buttons, 'utf8')).replaceAll(
+    '.faq-active-field input[type="checkbox"]',
+    '.admin-content input[type="checkbox"]',
+  ),
+)
 await copyFile('studio/studio.css', 'public/admin-modern/assets/css/studio.css')
+// Ship exactly the TinyMCE tools used by admin-modern, with no remote requests.
+for (const part of [
+  'tinymce.min.js',
+  'icons/default',
+  'models/dom',
+  'themes/silver',
+  'plugins/lists',
+  'plugins/link',
+  'plugins/code',
+  'plugins/preview',
+  'skins/ui/oxide',
+  'skins/ui/oxide-dark',
+  'skins/content/default',
+  'skins/content/dark',
+  'license.md',
+  'notices.txt',
+]) {
+  await cp('node_modules/tinymce/' + part, 'public/admin-modern/assets/tinymce/' + part, {
+    recursive: true,
+  })
+}
 for (const screen of [
   'products',
   'product-edit',
@@ -19,8 +49,10 @@ for (const screen of [
   'settings',
   'system-check',
 ]) {
-  const source = await readFile('../admin-modern/' + screen + '.php', 'utf8')
-  const css = Array.from(source.matchAll(/<style>([\s\S]*?)<\/style>/gi), (m) => m[1])
+  let source = await readFile('../admin-modern/' + screen + '.php', 'utf8')
+  if (screen === 'product-assets')
+    source += '\n' + (await readFile('../admin-modern/includes/product-text-sections.php', 'utf8'))
+  const css = Array.from(source.matchAll(/^\s*<style>([\s\S]*?)<\/style>/gim), (m) => m[1])
     .filter((s) => !s.includes('<?'))
     .join('\n')
   await writeFile('public/admin-modern/assets/css/screen-' + screen + '.css', css)

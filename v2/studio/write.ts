@@ -79,6 +79,22 @@ async function blob(db: PoolClient, file: File, image: boolean) {
   )
   return path
 }
+// Keep the deletion rules shared between the product list and the actual operation.
+export function described(product: Record<string, unknown>) {
+  return ['short_descr', 'about', 'features', 'price_descr'].some((field) =>
+    String(product[field] ?? '').trim(),
+  )
+}
+export async function orderedProducts(ids: number[]) {
+  if (!ids.length) return new Set<number>()
+  const { connection } = await import('./session')
+  const { rows } = await connection('studio_history').query(
+    `select legacy_product_id as product from sales.history where legacy_product_id=any($1::bigint[])
+    union select product_id from sales.order_lines where product_id=any($1::bigint[])`,
+    [ids],
+  )
+  return new Set(rows.map((r) => Number(r.product)))
+}
 export async function mutate(
   db: PoolClient,
   session: Session,
@@ -172,6 +188,13 @@ export async function mutate(
     values = [Number(params.get('id'))]
     dest = 'group-edit.php?id=' + values[0]
   }
+  async function saveOrder(ids: (string | number)[]) {
+    await db.query(
+      `update ${table} t set sort_order=x.pos from unnest($1::bigint[]) with ordinality x(id,pos)
+      where t.legacy_id=x.id and t.sort_order<>x.pos`,
+      [ids],
+    )
+  }
   if (kind === 'home') dest = 'products.php#home-products'
   if (action === 'delete') {
     check(
@@ -179,7 +202,16 @@ export async function mutate(
       'Недостаточно прав для удаления.',
       403,
     )
+    if (kind === 'news') check(!old.is_published, 'Сначала снимите новость с публикации.', 409)
+    if (kind === 'topic')
+      check(
+        !(await db.query('select 1 from content.faq_entries where category_id=$1 limit 1', [id])).rowCount,
+        'Нельзя удалить непустую тему.',
+        409,
+      )
     if (kind === 'product') {
+      check(!described(old), 'Нельзя удалить продукт с описанием.', 409)
+      check(!(await orderedProducts([id])).size, 'Продукт используется в заказе.', 409)
       check(
         !(
           await db.query(
@@ -216,11 +248,7 @@ export async function mutate(
     check(i >= 0 && rows[j], 'Невозможно переместить запись')
     const ids = rows.map((r) => r.legacy_id)
     ids.splice(j, 0, ...ids.splice(i, 1))
-    await db.query(
-      `update ${table} t set sort_order=x.pos from unnest($1::bigint[]) with ordinality x(id,pos)
-      where t.legacy_id=x.id and t.sort_order<>x.pos`,
-      [ids],
-    )
+    await saveOrder(ids)
   } else {
     check(action === 'save')
     const active = form.has('active')
@@ -374,6 +402,17 @@ export async function mutate(
     if (!id) {
       const sql = `insert into ${table} (${cols}) values (${cols.map((_, i) => '$' + (i + 1))}) returning legacy_id`
       id = Number((await db.query(sql, Object.values(data))).rows[0].legacy_id)
+      if (form.has('position') && (assetTypes.includes(kind) || kind === 'topic' || kind === 'site')) {
+        const { rows } = await db.query(
+          `select legacy_id from ${table}${partition} order by sort_order,legacy_id for update`,
+          values,
+        )
+        const ids = rows.map((r) => Number(r.legacy_id)).filter((other) => other !== id)
+        const position = numeric(required('position'), ids.length + 1)
+        check(position >= 1)
+        ids.splice(position - 1, 0, id)
+        await saveOrder(ids)
+      }
     } else {
       await db.query(
         `update ${table} set ${cols.map((k, i) => k + '=$' + (i + 1))} where legacy_id=$${cols.length + 1}`,

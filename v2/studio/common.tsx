@@ -22,6 +22,7 @@ export function Form({
   children,
   product,
   action,
+  formId,
   upload = false,
   style = '',
 }: {
@@ -32,10 +33,11 @@ export function Form({
   product?: number
   action?: string
   upload?: boolean
+  formId?: string
   style?: string
 }) {
   return (
-    <EditForm action={action} style={style} upload={upload}>
+    <EditForm formId={formId} action={action} style={style} upload={upload}>
       <input type="hidden" name="_csrf" value={user.csrf} />
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="id" value={row?.legacy_id || ''} />
@@ -51,6 +53,7 @@ export function Input({
   value = '',
   type = 'text',
   required = false,
+  placeholder,
   max = 255,
   full = false,
 }: {
@@ -59,6 +62,7 @@ export function Input({
   value?: string | number
   type?: string
   required?: boolean
+  placeholder?: string
   max?: number
   full?: boolean
 }) {
@@ -72,6 +76,7 @@ export function Input({
         required={required}
         type={type}
         maxLength={max}
+        placeholder={placeholder}
         min={type === 'number' ? 0 : undefined}
       />
     </label>
@@ -81,19 +86,31 @@ export function Text({
   label,
   name,
   value = '',
+  placeholder,
+  help,
   rows = 3,
   limit = 100000,
 }: {
   label: string
   name: string
   value?: string
+  placeholder?: string
+  help?: string
   rows?: number
   limit?: number
 }) {
   return (
     <label className="field full">
       <span className="label">{label}</span>
-      <textarea className="textarea" name={name} defaultValue={value ?? ''} rows={rows} maxLength={limit} />
+      <textarea
+        className="textarea"
+        name={name}
+        defaultValue={value ?? ''}
+        rows={rows}
+        maxLength={limit}
+        placeholder={placeholder}
+      />
+      {help && <span className="help">{help}</span>}
     </label>
   )
 }
@@ -115,32 +132,12 @@ export function Check({
     </label>
   )
 }
-export function Buttons({
-  user,
-  exists,
-  sort,
-  remove = false,
-}: {
-  user: Session
-  exists: boolean
-  sort?: [number, number]
-  remove?: boolean
-}) {
-  return (
-    <div className="actions">
-      <button name="action" value="save" className="btn primary">
-        {exists ? 'Сохранить' : 'Добавить'}
-      </button>
-      {exists && sort && <Sort index={sort[0]} count={sort[1]} />}
-      {exists && remove && user.role === 'admin' && <Remove />}
-    </div>
-  )
-}
-export function Sort({ index, count }: { index: number; count: number }) {
+export function Sort({ index, count, form }: { index: number; count: number; form?: string }) {
   return (
     <>
       <button
         className="btn sort-btn"
+        form={form}
         name="action"
         value="up"
         disabled={!index}
@@ -151,6 +148,7 @@ export function Sort({ index, count }: { index: number; count: number }) {
       </button>
       <button
         className="btn sort-btn"
+        form={form}
         name="action"
         value="down"
         disabled={index + 1 >= count}
@@ -162,8 +160,8 @@ export function Sort({ index, count }: { index: number; count: number }) {
     </>
   )
 }
-export function Badge({ on }: { on: boolean }) {
-  return <span className={'badge ' + (on ? 'on' : 'off')}>{on ? 'Активен' : 'Скрыт'}</span>
+export function Badge({ on, labels = ['Активен', 'Скрыт'] }: { on: boolean; labels?: [string, string] }) {
+  return <span className={'badge ' + (on ? 'on' : 'off')}>{on ? labels[0] : labels[1]}</span>
 }
 export function Link({
   href,
@@ -182,11 +180,15 @@ export function Link({
 }
 export function Table({
   columns,
+  widths,
+  classes = '',
   children,
   id,
   style = '',
 }: {
   columns: string[]
+  widths?: number[]
+  classes?: string
   children: ReactNode
   id?: string
   style?: string
@@ -194,13 +196,24 @@ export function Table({
   return (
     <div className="table-wrap">
       <table id={id} className={'table ' + style}>
-        <thead>
-          <tr>
-            {columns.map((c) => (
-              <th key={c}>{c}</th>
+        {widths && (
+          <colgroup>
+            {widths.map((w, i) => (
+              <col key={i} style={{ width: w + '%' }} />
             ))}
-          </tr>
-        </thead>
+          </colgroup>
+        )}
+        {!!columns.length && (
+          <thead>
+            <tr>
+              {columns.map((c, i) => (
+                <th key={c} className={classes.split(' ')[i] || undefined}>
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
         <tbody>{children}</tbody>
       </table>
     </div>
@@ -218,13 +231,109 @@ export function Head({
   children?: ReactNode
 }) {
   return (
-    <div className="toolbar">
-      <div>
+    <>
+      <div className="toolbar list-head">
         <h2>{title}</h2>
         {help && <div className="help">{help}</div>}
+        {count !== undefined && <div className="admin-products-summary">Всего: {count}</div>}
       </div>
-      {children}
-      {count !== undefined && <div className="admin-products-summary">Всего: {count}</div>}
+      {children && <div className="toolbar filter-row">{children}</div>}
+    </>
+  )
+}
+export function Preview({
+  html,
+  section = false,
+  title = '',
+}: {
+  html: string
+  section?: boolean
+  title?: string
+}) {
+  const css = section
+    ? 'html,body{background:transparent;margin:0}body{padding:18px;line-height:1.45;color:CanvasText}h2{font-size:23px;margin:0 0 12px}p{margin:0 0 10px}body *{color:inherit!important;background:none!important}'
+    : 'body{padding:10px;color:#17283c;background:white;margin:0}'
+  return (
+    <div
+      className={
+        section
+          ? 'text-section-preview' + (html || title ? '' : ' text-section-preview-empty')
+          : html
+            ? 'page-html-preview-frame'
+            : 'page-html-preview-empty'
+      }
+    >
+      {html || title ? (
+        <iframe
+          title="Превью"
+          sandbox=""
+          loading="lazy"
+          tabIndex={-1}
+          srcDoc={
+            '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\'; style-src \'unsafe-inline\'"><style>html,body{overflow:hidden;font:14px/1.4 Arial;overflow-wrap:anywhere}img{max-width:100%;height:auto}*:first-child{margin-top:0}' +
+            css +
+            '</style>' +
+            (section ? '<h2>' + clean(title.replaceAll('<', '&lt;')) + '</h2>' : '') +
+            clean(html)
+          }
+        />
+      ) : section ? (
+        'Превью появится после добавления'
+      ) : (
+        'Нет содержимого'
+      )}
     </div>
+  )
+}
+export function Position({
+  form,
+  index,
+  count,
+  style,
+}: {
+  form: string
+  index: number
+  count: number
+  style: string
+}) {
+  return index === count ? (
+    <input
+      aria-label="Позиция"
+      form={form}
+      type="number"
+      name="position"
+      className={'input ' + style}
+      min={1}
+      max={count + 1}
+      defaultValue={count + 1}
+    />
+  ) : (
+    <div className="actions">
+      <Sort form={form} index={index} count={count} />
+    </div>
+  )
+}
+export function RowActions({
+  user,
+  exists,
+  section = false,
+  disabledReason,
+}: {
+  disabledReason?: string
+  user: Session
+  exists: boolean
+  section?: boolean
+}) {
+  return (
+    <>
+      <button
+        className={section && !exists ? 'btn primary text-section-add' : 'btn primary'}
+        name="action"
+        value="save"
+      >
+        {exists ? 'Сохранить' : 'Добавить'}
+      </button>
+      {exists && user.role === 'admin' && <Remove disabled={!!disabledReason} reason={disabledReason} />}
+    </>
   )
 }

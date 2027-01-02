@@ -1,21 +1,21 @@
 import {
   Form,
-  Buttons,
-  Check,
   Input,
-  Text,
   Html,
   Link,
   Table,
   Head,
   Badge,
   Sort,
+  Position,
+  RowActions,
+  Preview,
   list,
   record,
   type Context,
   type Row,
 } from './common'
-import { Remove, Filter } from './controls'
+import { Remove, Filter, TopicSelect } from './controls'
 
 export async function News({ user }: Context) {
   const rows = await list(
@@ -24,39 +24,58 @@ export async function News({ user }: Context) {
   const [setting] = await list(
     "select *,xmin::text rev from site.settings where name='HomeNewsCount' order by legacy_id limit 1",
   )
+
   return (
     <>
+      {setting && (
+        <div className="card">
+          <Head
+            title="Новости на главной"
+            help="Количество последних опубликованных новостей, выводимых под списком программ. Значение 0 отключает блок."
+          />
+          <Form user={user} kind="setting" row={setting} style="toolbar news-count">
+            <input
+              name="value"
+              type="number"
+              aria-label="Количество новостей на главной"
+              className="input"
+              min={0}
+              max={50}
+              required
+              defaultValue={setting.value}
+            />
+            <button className="btn primary">Сохранить</button>
+          </Form>
+        </div>
+      )}
       <div className="card">
-        <Head title="Новости сайта" count={rows.length}>
-          <Filter id="newsTable" placeholder="Поиск по заголовку..." />
+        <Head title="Новости" count={rows.length} help="Создание и редактирование новостей сайта.">
+          <Filter id="newsTable" placeholder="Поиск по названию новости..." />
           <Link primary href="news-edit.php">
             + Добавить новость
           </Link>
         </Head>
-        {setting && (
-          <Form user={user} kind="setting" row={setting} style="toolbar">
-            <Input
-              label="Количество новостей на главной"
-              type="number"
-              required
-              name="value"
-              value={setting.value}
-            />
-            <Buttons user={user} exists />
-          </Form>
-        )}
-        <Table columns={['Дата', 'Заголовок', 'Публикация', 'Действия']} id="newsTable">
+        <Table
+          style="news-table"
+          id="newsTable"
+          columns={['Дата', 'Заголовок', 'Статус', 'Действия']}
+          classes="news-date news-title news-status news-actions"
+        >
           {rows.map((r) => (
             <tr key={r.legacy_id} data-filter={r.title}>
-              <td>{r.day}</td>
-              <td>{r.title}</td>
-              <td>{r.is_published ? 'Опубликовано' : 'Черновик'}</td>
-              <td>
+              <td className="news-date">{r.day}</td>
+              <td className="news-title">{r.title}</td>
+              <td className="news-status">
+                <span className={'badge ' + (r.is_published ? 'on' : 'off')}>
+                  {r.is_published ? 'Опубликована' : 'Скрыта'}
+                </span>
+              </td>
+              <td className="news-actions">
                 <div className="actions">
                   <Link href={'news-edit.php?id=' + r.legacy_id}>Изменить</Link>
                   {user.role === 'admin' && (
                     <Form user={user} kind="news" row={r}>
-                      <Remove />
+                      <Remove disabled={r.is_published} reason="Сначала снимите новость с публикации." />
                     </Form>
                   )}
                 </div>
@@ -73,86 +92,107 @@ export async function NewsEdit({ id, user }: Context) {
   const day = id
     ? (await list('select published_on::text as day from content.news where legacy_id=$1', [id]))[0]?.day
     : new Date().toISOString().slice(0, 10)
+
   return (
     <div className="card">
-      <Head title="Публикация">
-        <Link href="news.php">← Новости</Link>
-      </Head>
       <Form user={user} row={r} kind="news">
         <div className="form-grid">
-          <Input label="Заголовок" name="title" required max={127} value={r.title} />
-          <Input label="Дата" name="news_date" type="date" required value={day} />
-          <Check label="Опубликовать" name="is_publish" checked={r.is_published} />
+          <div className="field full news-date-publish-row">
+            <div className="news-date-field">
+              <label htmlFor="newsDate">Дата</label>
+              <input
+                className="input"
+                id="newsDate"
+                name="news_date"
+                required
+                type="date"
+                defaultValue={day}
+              />
+            </div>
+            <label className="news-publish-field">
+              <input type="checkbox" name="is_publish" defaultChecked={r.is_published ?? true} />{' '}
+              Опубликовать
+            </label>
+          </div>
+          <Input label="Заголовок" full name="title" required max={127} value={r.title} />
+          <Html label="Краткий текст (HTML)" name="short_descr" body={r.short_descr} />
+          <Html label="Полный текст (HTML)" name="full_descr" body={r.full_descr} />
         </div>
-        <Html label="Краткое описание" name="short_descr" body={r.short_descr} />
-        <Html label="Полный текст" name="full_descr" body={r.full_descr} />
-        <Buttons user={user} exists={!!id} remove />
+        <p className="muted">
+          Поля описания сохраняются как HTML и на публичной странице отображаются с сохранёнными тегами.
+        </p>
+        <div className="actions">
+          <button className="btn primary">Сохранить</button>
+          <Link href="news.php">Отмена</Link>
+        </div>
       </Form>
     </div>
   )
 }
 
-const topics = 'select *,xmin::text rev from content.faq_categories order by sort_order,legacy_id'
+const topics = `select c.*,c.xmin::text rev, exists(select 1 from content.faq_entries where category_id=c.legacy_id) used
+ from content.faq_categories c order by c.sort_order,c.legacy_id`
 export async function Faq({ topic, user }: Context) {
   const groups = await list(topics)
+  const selected = groups.some((g) => Number(g.legacy_id) === topic)
+    ? topic
+    : Number(groups[0]?.legacy_id || 0)
   const entries = await list(
-    `select q.*,q.xmin::text rev,c.title from content.faq_entries q left join content.faq_categories c on c.legacy_id=q.category_id
- where $1::bigint=0 or q.category_id=$1 order by c.sort_order,c.legacy_id,q.sort_order,q.legacy_id`,
-    [topic],
+    'select *,xmin::text rev from content.faq_entries where category_id=$1 order by sort_order,legacy_id',
+    [selected],
   )
-  const filter = <input type="hidden" name="topic_filter" value={topic} />
+  const filter = <input type="hidden" name="topic_filter" value={selected} />
   return (
     <>
       <div className="card">
-        <Head title="Темы" count={groups.length}>
-          <Link href="faq.php">Все вопросы</Link>
+        <Head
+          title="Темы ЧАВО"
+          help="Темы объединяют связанные вопросы и задают порядок их показа на сайте."
+          count={groups.length}
+        >
+          <Filter id="faqTopicsTable" placeholder="Поиск по названию темы..." />
         </Head>
-        {[...groups, {} as Row].map((r, i) => (
-          <Form key={i} kind="topic" user={user} row={r} style="edit-row toolbar">
-            {filter}
-            <Input
-              required
-              label={r.legacy_id ? 'Название темы' : 'Новая тема'}
-              name="title"
-              value={r.title}
-            />
-            <Check checked={r.is_active} label="Активна" />
-            <Buttons exists={!!r.legacy_id} user={user} remove sort={[i, groups.length]} />
-            {r.legacy_id && (
-              <Link
-                primary={Number(r.legacy_id) === topic}
-                href={'faq.php?topic=' + r.legacy_id + '#questions'}
-              >
-                Вопросы
-              </Link>
-            )}
-          </Form>
-        ))}
-      </div>
-      <div className="card" id="questions">
-        <Head title="Вопросы и ответы" count={entries.length}>
-          <Filter id="questionsList" />
-          <Link primary href={'faq-edit.php?topic=' + topic}>
-            + Добавить вопрос
-          </Link>
-        </Head>
-        <Table id="questionsList" columns={['Тема', 'Вопрос', 'Видимость', 'Действия']}>
-          {entries.map((r, i) => {
-            const first = r.category_id !== entries[i - 1]?.category_id,
-              last = r.category_id !== entries[i + 1]?.category_id
+        <Table
+          id="faqTopicsTable"
+          style="faq-topics-table"
+          columns={['Тема', 'Активна', 'Сортировка', 'Действия']}
+          classes="faq-topic-title faq-topic-active faq-topic-sort faq-topic-actions"
+        >
+          {[...groups, {} as Row].map((r, i) => {
+            const form = 'topic-' + i
             return (
-              <tr key={r.legacy_id} data-filter={r.question}>
-                <td>{r.title}</td>
-                <td>{r.question}</td>
-                <td>
-                  <Badge on={r.is_active} />
+              <tr key={form} data-title={r.title} data-filter={r.title}>
+                <td className="faq-topic-title">
+                  <input
+                    className="input"
+                    form={form}
+                    required
+                    aria-label="Название темы"
+                    placeholder="Название темы"
+                    name="title"
+                    defaultValue={r.title}
+                  />
                 </td>
-                <td>
-                  <Form user={user} kind="faq" style="actions" row={r}>
+                <td className="faq-topic-active">
+                  <input
+                    type="checkbox"
+                    form={form}
+                    aria-label="Активна"
+                    name="active"
+                    defaultChecked={r.is_active ?? true}
+                  />
+                </td>
+                <td className="faq-topic-sort">
+                  <Position form={form} index={i} count={groups.length} style="faq-topic-position" />
+                </td>
+                <td className="faq-topic-actions">
+                  <Form user={user} kind="topic" row={r} formId={form} style="actions">
                     {filter}
-                    <Link href={'faq-edit.php?id=' + r.legacy_id + '&topic=' + topic}>Изменить</Link>
-                    <Sort index={first ? 0 : 1} count={(first ? 1 : 2) + (last ? 0 : 1)} />
-                    {user.role === 'admin' && <Remove />}
+                    <RowActions
+                      user={user}
+                      exists={!!r.legacy_id}
+                      disabledReason={r.used ? 'Нельзя удалить непустую тему.' : undefined}
+                    />
                   </Form>
                 </td>
               </tr>
@@ -160,39 +200,119 @@ export async function Faq({ topic, user }: Context) {
           })}
         </Table>
       </div>
+      <div className="card" id="questions">
+        <Head
+          title="ЧАВО"
+          count={entries.length}
+          help="Показаны вопросы только выбранной темы. Сортировка выполняется внутри неё."
+        >
+          {selected ? (
+            <TopicSelect
+              value={selected}
+              options={groups.map((g) => ({ id: g.legacy_id, title: g.title }))}
+            />
+          ) : (
+            <span className="faq-filter-empty">Сначала добавьте тему</span>
+          )}
+          <Filter id="faqItemsTable" placeholder="Поиск по тексту вопроса..." />
+          {selected ? (
+            <Link href={'faq-edit.php?topic=' + selected} primary>
+              + Добавить ЧАВО
+            </Link>
+          ) : (
+            <button className="btn" disabled>
+              + Добавить ЧАВО
+            </button>
+          )}
+        </Head>
+        <Table
+          id="faqItemsTable"
+          style="faq-items-table"
+          columns={['Вопрос', 'Активность', 'Сортировка', 'Действия']}
+          classes="faq-question faq-active faq-sort faq-actions"
+        >
+          {entries.map((r, i) => (
+            <tr key={r.legacy_id} data-filter={r.question}>
+              <td className="faq-question">
+                <strong>{r.question}</strong>
+              </td>
+              <td className="faq-active">
+                <Badge on={r.is_active} labels={['Активно', 'Скрыто']} />
+              </td>
+              <td className="faq-sort">
+                <Form user={user} row={r} kind="faq" style="actions">
+                  {filter}
+                  <Sort index={i} count={entries.length} />
+                </Form>
+              </td>
+              <td className="faq-actions">
+                <div className="actions">
+                  <Link href={'faq-edit.php?id=' + r.legacy_id + '&topic=' + selected}>Изменить</Link>
+                  {user.role === 'admin' && (
+                    <Form kind="faq" user={user} row={r}>
+                      {filter}
+                      <Remove />
+                    </Form>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
     </>
   )
 }
 export async function FaqEdit({ topic, user, id }: Context) {
   const groups = await list(topics)
+  if (!groups.length)
+    return (
+      <div className="card">
+        <div className="help">Сначала создайте тему ЧАВО в разделе FAQ.</div>
+        <div className="actions order-back">
+          <Link href="faq.php">Вернуться к FAQ</Link>
+        </div>
+      </div>
+    )
   const r = await record('content.faq_entries', id)
+  const selected = r.category_id || topic || groups[0]?.legacy_id || ''
   return (
     <div className="card">
-      <Head title="Вопрос и ответ">
-        <Link href={'faq.php?topic=' + topic}>← FAQ</Link>
-      </Head>
       <Form user={user} kind="faq" row={r}>
-        <input type="hidden" name="topic_filter" value={topic} />
-        <label className="field">
-          <span className="label">Тема</span>
-          <select
-            className="select"
-            required
-            name="category_id"
-            defaultValue={r.category_id || topic || ''}
-          >
-            <option value="">Выберите тему</option>
-            {groups.map((g) => (
-              <option key={g.legacy_id} value={g.legacy_id}>
-                {g.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Check checked={r.is_active} />
-        <Text label="Вопрос" name="question" value={r.question} limit={5000} />
-        <Html label="Ответ" name="answer" body={r.answer} />
-        <Buttons user={user} exists={!!id} remove />
+        <input type="hidden" name="topic_filter" value={selected} />
+        <div className="form-grid">
+          <label className="field full">
+            <span className="label">Тема</span>
+            <select className="select" required name="category_id" defaultValue={selected}>
+              {groups.map((g) => (
+                <option key={g.legacy_id} value={g.legacy_id}>
+                  {g.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="field full faq-question-active-row">
+            <div className="faq-question-field">
+              <label htmlFor="faqQuestion">Вопрос</label>
+              <input
+                className="input"
+                id="faqQuestion"
+                name="question"
+                defaultValue={r.question}
+                required
+                maxLength={5000}
+              />
+            </div>
+            <label className="faq-active-field">
+              <input type="checkbox" name="active" defaultChecked={r.is_active ?? false} /> Активен
+            </label>
+          </div>
+          <Html label="Ответ (HTML)" name="answer" body={r.answer} />
+        </div>
+        <div className="actions">
+          <button className="btn primary">Сохранить</button>
+          <Link href={'faq.php?topic=' + selected + '#questions'}>Отмена</Link>
+        </div>
       </Form>
     </div>
   )
@@ -204,22 +324,34 @@ const names: Record<string, string> = {
   Support: 'Поддержка',
   SupportMessage: 'Шаблон обращения',
 }
+
 export async function Pages() {
-  const rows = await list('select legacy_id,page_name from content.pages order by legacy_id')
+  const rows = await list(
+    'select legacy_id,page_name,content from content.pages order by page_name,legacy_id',
+  )
   return (
     <div className="card">
-      <Head title="Тексты страниц" count={rows.length}>
+      <Head
+        title="Тексты для сайта"
+        help="Данные тексты отображаются на страницах публичного сайта"
+        count={rows.length}
+      >
         <Link primary href="page-edit.php">
           + Добавить страницу
         </Link>
       </Head>
-      <Table columns={['ID', 'Название', 'Ключ', 'Действия']}>
+      <Table
+        style="pages-table"
+        columns={['Превью', 'Страница', 'Действия']}
+        classes="page-preview-col page-name-col page-actions-col"
+      >
         {rows.map((r) => (
           <tr key={r.legacy_id}>
-            <td>{r.legacy_id}</td>
-            <td>{names[r.page_name] || 'Текстовый блок'}</td>
-            <td>{r.page_name}</td>
-            <td>
+            <td className="page-preview-col">
+              <Preview html={r.content} />
+            </td>
+            <td className="page-name-col">{r.page_name}</td>
+            <td className="page-actions-col">
               <Link href={'page-edit.php?id=' + r.legacy_id}>Изменить</Link>
             </td>
           </tr>
@@ -232,55 +364,73 @@ export async function PageEdit({ id, user }: Context) {
   const r = await record('content.pages', id)
   return (
     <div className="card">
-      <Head
-        title={names[r.page_name] || r.page_name || 'Новый текстовый блок'}
-        help={id ? r.page_name : 'Новый блок не создаёт дополнительный публичный URL.'}
-      >
-        <Link href="pages.php">← Страницы</Link>
-      </Head>
       <Form user={user} row={r} kind="page">
-        {!id && <Input label="Ключ" name="page_name" required max={127} />}
-        <Html label="Содержание" name="content" body={r.content} />
-        <Buttons user={user} exists={!!id} remove={!Object.hasOwn(names, r.page_name)} />
+        <div className="form-grid">
+          {id ? (
+            <label className="field full">
+              <span className="label">Название</span>
+              <input className="input" defaultValue={r.page_name} disabled />
+            </label>
+          ) : (
+            <Input label="Ключ" name="page_name" full required max={127} />
+          )}
+          <Html label="Содержимое (HTML)" name="content" body={r.content} />
+        </div>
+        <div className="actions">
+          <button className="btn primary">Сохранить</button>
+          <Link href="pages.php">Отмена</Link>
+          {!!id && user.role === 'admin' && !Object.hasOwn(names, r.page_name) && <Remove />}
+        </div>
       </Form>
     </div>
   )
 }
+
 export async function Settings({ user }: Context) {
   const labels: Record<string, string> = {
-    FooterCopyright: 'Авторские права',
-    FooterPostalAddress: 'Почтовый адрес',
+    FooterCopyright: 'Копирайт',
+    FooterEmail: 'EMail',
     FooterPhone: 'Телефон',
-    FooterEmail: 'Электронная почта',
+    FooterPostalAddress: 'Почтовый адрес',
   }
   const rows = await list(
-    'select *,xmin::text rev from site.settings where name=any($1) order by legacy_id',
+    'select *,xmin::text rev from site.settings where name=any($1) order by array_position($1::text[],name::text),legacy_id',
     [Object.keys(labels)],
   )
   const [n] = await list('select last_id,last_number,last_letter from sales.numbering', [], true)
   return (
     <>
-      <div className="card">
-        <Head title="Подвал сайта" />
-        {rows.map((r) => (
-          <Form user={user} kind="setting" row={r} key={r.legacy_id} style="edit-row">
-            <Input label={labels[r.name]} name="value" value={r.value} full />
-            <Buttons user={user} exists />
-          </Form>
-        ))}
-      </div>
       {n && (
-        <div className="card">
-          <Head title="Счётчики" help="Данные тестовой миграции. Только чтение." />
-          <Table columns={['ID заказа', 'Номер заказа', 'Номер письма']}>
-            <tr>
-              <td>{n.last_id}</td>
-              <td>{n.last_number}</td>
-              <td>{n.last_letter}</td>
-            </tr>
-          </Table>
+        <div className="card settings-card">
+          <h2>Общие настройки</h2>
+          <div className="grid">
+            {[
+              ['ID заказа', n.last_id],
+              ['Номер заказа', n.last_number],
+              ['Номер письма', n.last_letter],
+            ].map(([label, value]) => (
+              <label className="field" key={label}>
+                <span className="label">{label}</span>
+                <input className="input" readOnly value={value ?? ''} />
+              </label>
+            ))}
+          </div>
+          <p className="help">Счётчики заказов доступны только для чтения.</p>
         </div>
       )}
+      <div className="card settings-card">
+        <h2>Настройки футера</h2>
+        <div className="grid">
+          {rows.map((r) => (
+            <Form user={user} kind="setting" row={r} key={r.legacy_id}>
+              <Input label={labels[r.name]} name="value" value={r.value} full />
+              <div className="actions">
+                <button className="btn primary">Сохранить</button>
+              </div>
+            </Form>
+          ))}
+        </div>
+      </div>
     </>
   )
 }

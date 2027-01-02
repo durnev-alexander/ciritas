@@ -85,6 +85,84 @@ async function logout() {
   assert.equal(p.url(), base + dir + 'login.php')
   assert.equal((await req.get(dir + 'orders.php', { maxRedirects: 0 })).status(), 302)
 }
+async function checkLayout() {
+  for (const screen of [
+    'products',
+    'groups',
+    'news',
+    'orders',
+    'faq',
+    'product-assets.php?id=5',
+    'settings',
+    'news-edit',
+  ]) {
+    await go(screen.includes('.') ? screen : screen + '.php')
+    const issues = await p.evaluate(() => {
+      const all = (s) => Array.from(document.querySelectorAll(s))
+      const box = (el) => el.getBoundingClientRect()
+      const issues = []
+      for (const count of all('.list-head .admin-products-summary')) {
+        const comment = count.parentElement.querySelector('.help')
+        if (
+          !comment ||
+          Math.abs(box(count).top - box(comment).top) > 2 ||
+          box(comment).right > box(count).left
+        )
+          issues.push('count')
+      }
+      for (const row of all('.products-filter-row,.filter-row')) {
+        const controls = [...row.children].map(box)
+        if (
+          box(row).top < box(row.previousElementSibling).bottom + 14 ||
+          controls.some((c) => Math.abs(c.top - controls[0].top) > 4)
+        )
+          issues.push('toolbar')
+      }
+      for (const t of all('.table')) {
+        const row = t.tBodies[0].rows[0]
+        if (!row || !t.tHead) continue
+        const headers = t.tHead.rows[0].cells
+        for (const [i, cell] of [...row.cells].entries()) {
+          if (box(headers[i]).x !== box(cell).x || box(headers[i]).width !== box(cell).width)
+            issues.push('column ' + i)
+        }
+        const actions = row.querySelector('td:last-child .actions')
+        if (
+          actions &&
+          Array.from(actions.children).some(
+            (el) => box(el).height && Math.abs(box(el).top - box(actions).top) > 3,
+          )
+        )
+          issues.push('actions')
+      }
+      for (const el of all('.admin-content input[type=checkbox]')) {
+        if (box(el).width !== 38 || box(el).height !== 38 || getComputedStyle(el).appearance !== 'none')
+          issues.push('checkbox')
+      }
+      for (const input of all('.settings-card input[name=value]')) {
+        if (box(input.form.querySelector('button')).top - box(input).bottom < 19) issues.push('save gap')
+      }
+      return issues
+    })
+    assert.deepEqual(issues, [], screen)
+  }
+  const body = p.frameLocator('.tox-edit-area iframe').first().locator('body[contenteditable=true]')
+  await body.fill('Текст до переключения темы')
+  await p.keyboard.press('Control+Alt+p')
+  await p.locator('.tox-dialog').waitFor()
+  await p.keyboard.press('Escape')
+  await p.locator('.tox-dialog').waitFor({ state: 'hidden' })
+  await p.click('[data-theme-value=dark]')
+  await p.waitForFunction(
+    () =>
+      window.tinymce.get().length === 2 &&
+      window.tinymce.get().every((ed) => ed.initialized && ed.options.get('skin') === 'oxide-dark'),
+  )
+  assert.match(await body.innerText(), /переключения темы/)
+  assert.match((await fields(form('news'))).short_descr, /переключения темы/)
+  await p.click('[data-theme-value=light]')
+  console.log('Admin table alignment, form spacing, checkboxes and editor theme OK')
+}
 async function catalog() {
   await go('product-edit.php')
   const empty = await fields(form('product'))
@@ -93,10 +171,12 @@ async function catalog() {
   await p.fill('[name=seoTitle]', tag)
   await p.fill('[name=seoDescription]', 'Описание ' + tag)
   await p
-    .locator('.editor-surface')
+    .frameLocator('.tox-edit-area iframe')
     .first()
+    .locator('body[contenteditable=true]')
     .fill('Содержимое ' + tag)
   await p.locator('[name=active]').check()
+  await p.locator('[name=orderAllow]').check()
   await p.locator('[name=seoIndexable]').check()
   await nav(form('product').locator('button.primary'))
   const id = new URL(p.url()).searchParams.get('id')
@@ -134,20 +214,23 @@ async function catalog() {
     assert.equal((await html('/'))(homeLink).length, 0)
     await go(assets)
     const license = await fields(form('license'))
-    await form('license').locator('[name=title]').fill(tag)
-    await form('license').locator('[name=price]').fill('25.005')
+    await p.locator('#license [name=title]').fill(tag)
+    await p.locator('#license [name=price]').fill('25.005')
     await form('license').locator('button.primary').click()
     await form('license').getByRole('alert').waitFor()
     assert.match(await form('license').getByRole('alert').innerText(), /копейки/)
-    assert.equal(await form('license').locator('[name=title]').inputValue(), tag)
+    assert.equal(await p.locator('#license [name=title]').inputValue(), tag)
     await submit(assets, { ...license, title: tag, price: '25.005' }, 400)
-    await form('license').locator('[name=price]').fill('25,05')
+    await p.locator('#license [name=price]').fill('25,05')
     await nav(form('license').locator('button.primary'))
-    await submit('product-text-section-action.php', {
-      ...(await fields(form('section'))),
-      title: tag,
-      content: '<p>Дополнение</p>',
-    })
+    await p.fill('#section [name=title]', tag)
+    await p.click('#section .section-preview button')
+    const modal = p.locator('#section [role=dialog]')
+    await modal
+      .frameLocator('iframe.tox-edit-area__iframe')
+      .locator('body[contenteditable=true]')
+      .fill('Дополнение')
+    await nav(modal.locator('button.primary'))
     const file = { name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('CIRITAS test') }
     await submit(assets, { ...(await fields(form('download'))), description: tag, upload: file }, 303, true)
     const image = {
@@ -161,13 +244,14 @@ async function catalog() {
     assert.match(view('#product-extra').text(), /Дополнение/)
     assert.ok((await (await req.get(view('.download-list a').attr('href'))).body()).equals(file.buffer))
     assert.ok((await (await req.get(view('.product-shot img').attr('src'))).body()).equals(image.buffer))
-    await submit(assets, { ...license, title: tag, price: '30' })
+    await submit(assets, { ...license, position: '1', title: tag, price: '30' })
     await go(assets)
-    await submit(assets, { ...(await fields(form('license').nth(1))), action: 'up' })
+    assert.equal(Number(await p.locator('#license [name=price]').first().inputValue()), 30)
+    await nav(p.locator('#license tbody tr').nth(1).locator('button[value=up]'))
     const offers = JSON.parse((await html(path))('script[type="application/ld+json"]').text()).offers
     assert.deepEqual(
       offers.map((l) => l.price),
-      ['30.00', '25.05'],
+      ['25.05', '30.00'],
     )
     await go(edit)
     const hidden = await fields(form('product'))
@@ -196,7 +280,10 @@ async function catalog() {
     await go(edit)
     const row = await fields(form('product'))
     assert.equal(row.name, tag)
-    await submit(edit, { ...row, action: 'delete' })
+    await submit(edit, { ...row, action: 'delete' }, 409)
+    await submit(edit, { ...row, shortDescr: '', about: '', features: '', priceDescr: '' })
+    await go(edit)
+    await submit(edit, { ...(await fields(form('product'))), action: 'delete' })
     assert.equal((await req.get(path)).status(), 404)
   }
 }
@@ -222,18 +309,25 @@ async function publications() {
     await go(path)
     const row = await fields(form(kind))
     if (kind === 'faq')
-      inputs.category_id = await p.locator('[name=category_id] option').nth(1).getAttribute('value')
+      inputs.category_id = await p.locator('[name=category_id] option').first().getAttribute('value')
     await submit(path, { ...row, ...inputs })
     await go(list)
     const tr = p.locator('tr').filter({ hasText: tag })
     const link = await tr.locator('a[href*="-edit.php"]').getAttribute('href')
     await go(link)
-    const remove = await fields(form(kind))
+    let remove = await fields(form(kind))
     assert.equal(remove.title || remove.question || remove.page_name || remove.name || remove.content, tag)
     try {
       if (publicUrl) assert.ok((await html(publicUrl))('body').text().includes(tag), kind)
       if (kind === 'news') assert.ok((await html('/'))('.home-news-list').text().includes(tag))
     } finally {
+      if (kind === 'news') {
+        await submit(link, { ...remove, action: 'delete' }, 409)
+        delete remove.is_publish
+        await submit(link, remove)
+        await go(link)
+        remove = await fields(form(kind))
+      }
       await submit(link, { ...remove, action: 'delete' })
     }
     console.log(kind, 'OK')
@@ -251,6 +345,7 @@ try {
   await go('products.php')
   assert.equal(await p.locator('html').getAttribute('data-theme'), 'light')
   assert.equal(await p.locator('html').getAttribute('data-font-size'), 'large')
+  await checkLayout()
   await p.click('[data-font-size-value=normal]')
   await p.setViewportSize({ width: 390, height: 844 })
   for (const path of [

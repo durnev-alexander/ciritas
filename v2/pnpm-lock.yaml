@@ -23,6 +23,9 @@ importers:
       sanitize-html:
         specifier: 2.19.0
         version: 2.19.0
+      tinymce:
+        specifier: 7.9.3
+        version: 7.9.3
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -636,6 +639,9 @@ packages:
       babel-plugin-macros:
         optional: true
 
+  tinymce@7.9.3:
+    resolution: {integrity: sha512-Mtm54U5YJ6Pyo/GaAx+JSHXTGEuxrg2AowVWCD9zy1eBolp5Ub7S1rTtsyQdxhPegfhLuR3VLiTKGw1tacv09g==}
+
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
@@ -1173,6 +1179,8 @@ snapshots:
     dependencies:
       client-only: 0.0.1
       react: 19.3.1
+
+  tinymce@7.9.3: {}
 
   tslib@2.9.1:
     optional: true

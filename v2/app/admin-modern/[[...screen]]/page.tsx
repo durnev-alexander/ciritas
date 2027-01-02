@@ -6,7 +6,7 @@ import { Appearance } from '@/studio/controls'
 import { Products, ProductEdit, Assets, Groups, GroupEdit } from '@/studio/catalog'
 import { News, NewsEdit, Faq, FaqEdit, Pages, PageEdit, Settings } from '@/studio/content'
 import { Orders, OrderView, CheckSystem } from '@/studio/operations'
-import type { Context } from '@/studio/common'
+import { type Context, record } from '@/studio/common'
 import type { ComponentType } from 'react'
 
 export const dynamic = 'force-dynamic'
@@ -32,7 +32,7 @@ const views: Record<string, [ComponentType<Context>, string, string?]> = {
   news: [News, 'news'],
   'news-edit': [NewsEdit, 'news', 'новости'],
   faq: [Faq, 'faq'],
-  'faq-edit': [FaqEdit, 'faq', 'вопроса'],
+  'faq-edit': [FaqEdit, 'faq', 'ЧАВО'],
   pages: [Pages, 'pages'],
   'page-edit': [PageEdit, 'pages', 'страницы'],
   settings: [Settings, 'settings'],
@@ -140,9 +140,25 @@ export default async function Panel({ params, searchParams }: Props) {
   if (!Object.hasOwn(views, key)) notFound()
   const [View, active, detail] = views[key]
   const id = number('id')
-  const title = key.endsWith('-edit')
-    ? (id ? 'Редактирование ' : 'Добавление ') + detail
-    : detail || menu[active]
+  const newTitle: Record<string, string> = {
+    'product-edit': 'Новый продукт',
+    'group-edit': 'Новая группа',
+    'news-edit': 'Новая новость',
+    'faq-edit': 'Новое ЧАВО',
+    'page-edit': 'Новая страница',
+  }
+  const title =
+    key === 'order-view'
+      ? 'Заказ #' + id
+      : key === 'page-edit' && id
+        ? 'Страница: ' + (await record('content.pages', id)).page_name
+        : key === 'product-assets' && id
+          ? 'Ресурсы: ' + (await record('catalog.products', id)).name
+          : key.endsWith('-edit')
+            ? id
+              ? 'Редактирование ' + detail
+              : newTitle[key]
+            : detail || menu[active]
   const saved = get('saved') === '1'
   return (
     <div className="admin-shell">
